@@ -4,6 +4,6 @@ namespace DS;
 
 final class Version
 {
-    public const PLUGIN = '0.2.2';
+    public const PLUGIN = '0.3.0';
     public const CONFIG_SCHEMA = 1;
 }

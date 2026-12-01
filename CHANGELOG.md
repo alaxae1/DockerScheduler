@@ -5,7 +5,25 @@ Format oparty na [Keep a Changelog](https://keepachangelog.com/pl/1.1.0/), wersj
 
 ## [Unreleased]
 
+## [0.3.0] — 2026-12-01
+
+### Zmieniono — nowy wygląd panelu „Grafit”
+- Nowy domyślny motyw **Grafit**: neutralne grafitowe tło z niebieskim akcentem. Szron, Obsydian i Zmierzch nadal są dostępne w **Ustawienia → Wygląd**.
+- Przy pierwszym otwarciu po aktualizacji panel jednorazowo przełącza się na Grafit z niebieskim akcentem. Gęstość i widok kart zostają bez zmian, a poprzedni motyw można przywrócić w Ustawieniach.
+- **Kolory akcji** są wspólne dla wszystkich motywów: Uruchom jest zielone, Zatrzymaj czerwone, Restart niebieski, Okno pracy morskie, Okno wyłączenia bursztynowe, a Symulacja fioletowa. Przyciski mają podbarwione tło i obramowanie, a nie tylko kolorową ikonę.
+- **Czytelność:** jaśniejsze opisy i nagłówki tabel (wyższy kontrast), większa czcionka bazowa (15 px), mocniejsze pigułki stanu z obramowaniem i wyraźny licznik w zakładkach. Aktywna zakładka ma podkreślenie w kolorze akcentu.
+
 ### Dodano
+- **Kafelki na pulpicie:** Działa, Zatrzymane, Aktywne harmonogramy i Następne zdarzenie. Kafelki stanu działają jak filtry, a pozostałe prowadzą do Harmonogramów i Kalendarza.
+- W nagłówku jest **stan zegara** („Zegar aktywny · 12 s temu”, „Zegar nie tyka”, „Wtyczka wyłączona”) oraz plakietki ze strefą czasową i wersją.
+- **Harmonogramy:** ikona typu celu, kolorowa plakietka akcji, duża godzina następnego zdarzenia z odliczaniem („za 3 h 30 min”) i plakietka „Wstrzymany”. Przyciski akcji mają kolory: Symulacja fioletowy, Edytuj akcent, Usuń czerwony.
+- **Karty kontenerów:** przyciski Uruchom, Zatrzymaj i Restart z podpisami i w kolorach akcji, a najbliższe zdarzenie w wyróżnionym polu.
+
+### Naprawiono
+- Na telefonie przycisk „Nowy harmonogram” wychodził poza ekran. Odśwież jest teraz samą ikoną.
+- Pole wyszukiwania na pulpicie zajmowało cały wiersz i spychało przełącznik widoku do następnej linii.
+
+### Dodano (repozytorium)
 - Wtyczka `DockerScheduler.plg` w repozytorium wraz ze źródłami w `src/`.
 - W pliku `.plg` adres `pluginURL` (raw.githubusercontent.com tego repozytorium) i link do zgłoszeń (`support`), dzięki czemu Unraid może sprawdzać aktualizacje w **Plugins**.
 - Skrypt `build.sh` budujący `.plg` ze źródeł w sposób deterministyczny oraz tryb `--check`.
@@ -18,5 +36,6 @@ Format oparty na [Keep a Changelog](https://keepachangelog.com/pl/1.1.0/), wersj
 - Diagnostyka pokazywała „aktywny”, bo sprawdzała tylko plik `.cron` na pendrive. Teraz sprawdza, czy wpis jest w systemowym crontabie, pokazuje czas ostatniego ticka i wyświetla czerwony baner, gdy harmonogramy nie mogą się wykonać (lub żółty, gdy zegar przestał tykać).
 - Komunikaty z pustą nazwą akcji („Symulacja: wykonano by „”) — zmienna PHP przed polskim cudzysłowem była błędnie interpretowana.
 
-[Unreleased]: https://github.com/alaxae1/DockerScheduler/compare/v0.2.2...HEAD
+[Unreleased]: https://github.com/alaxae1/DockerScheduler/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/alaxae1/DockerScheduler/compare/v0.2.2...v0.3.0
 [0.2.2]: https://github.com/alaxae1/DockerScheduler/releases/tag/v0.2.2

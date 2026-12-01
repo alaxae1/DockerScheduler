@@ -11,12 +11,27 @@
     DS.fill(DS.root,
       h('div', { class: 'ds-head' },
         h('div', { class: 'ds-title' }, h('div', { class: 'ds-logo' }, ic('clock', 22)),
-          h('div', null, h('h1', null, 'Docker Scheduler'), h('small', null, t('Harmonogram kontenerów i stosów · strefa {tz} · v{v}', { tz: d.tz, v: d.version })))),
+          h('div', null, h('h1', null, 'Docker Scheduler'),
+            h('div', { class: 'ds-meta' }, h('span', null, t('Harmonogram kontenerów i stosów')),
+              h('span', { class: 'ds-mchip', title: t('Strefa czasowa serwera') }, d.tz), h('span', { class: 'ds-mchip' }, 'v' + d.version), clockChip()))),
         h('div', { class: 'ds-row' },
           btn(t('Odśwież'), 'refresh-cw', { onclick: () => DS.refresh().then((ok) => ok && DS.toast(t('Dane odświeżone'))), title: t('Pobierz aktualny stan kontenerów z Dockera') }),
           btn(t('Nowy harmonogram'), 'plus', { cls: 'primary keep', onclick: () => DS.editSchedule(null), title: t('Zaplanuj uruchamianie lub zatrzymywanie — krok po kroku') }))),
       banners(), tabs(), views[S.tab]());
   };
+
+  /** Stan zegara harmonogramu w nagłówku — szczegóły (i co zrobić) pokazują banery poniżej. */
+  function clockChip() {
+    const d = DS.data, active = d.schedules.some((s) => s.enabled);
+    const chip = (cls, label, title) => h('span', { class: 'ds-mchip ' + cls, title: title || label }, h('span', { class: 'ds-pulse' }), label);
+    if (!d.settings.enabled) return chip('warn', t('Wtyczka wyłączona'));
+    if (!active) return chip('', t('Brak aktywnych harmonogramów'));
+    if (!d.cron_active) return chip('err', t('Zegar nie działa'));
+    if (!d.last_tick) return chip('ok', t('Zegar aktywny'));
+    const ago = Math.max(0, d.now - d.last_tick);
+    if (ago > 180) return chip('warn', t('Zegar nie tyka'), t('Ostatni tick: {t}', { t: DS.fmtTs(d.last_tick) }));
+    return chip('ok', t('Zegar aktywny · {a} temu', { a: ago < 60 ? ago + ' s' : Math.round(ago / 60) + ' min' }));
+  }
 
   function banners() {
     const d = DS.data, out = [];
@@ -89,7 +104,7 @@
       return [h('b', null, t('Zaznaczono: {n}', { n: S.sel.size })), h('span', { class: 'ds-grow' }),
         btn(t('Uruchom'), 'play', { cls: 'good sm', onclick: () => DS.runAction(targets, 'start'), title: t('Uruchom zaznaczone pozycje') }),
         btn(t('Zatrzymaj'), 'square', { cls: 'danger sm', onclick: () => DS.runAction(targets, 'stop'), title: t('Zatrzymaj zaznaczone pozycje (poprosimy o potwierdzenie)') }),
-        btn(t('Restart'), 'rotate-cw', { cls: 'sm', onclick: () => DS.runAction(targets, 'restart') }),
+        btn(t('Restart'), 'rotate-cw', { cls: 'sm info', onclick: () => DS.runAction(targets, 'restart') }),
         btn(t('Utwórz grupę'), 'users', { cls: 'sm', onclick: () => DS.editGroup({ name: '', members: targets }), title: t('Zapisz zaznaczone jako grupę z kolejnością startu') }),
         btn(t('Wyczyść'), 'x', { cls: 'sm ghost', onclick: () => { S.sel.clear(); draw(); } })];
     };
@@ -100,16 +115,39 @@
     const view = h('div', { class: 'ds-seg', role: 'group', 'aria-label': t('Widok') },
       ['grid', 'list'].map((v) => h('button', { type: 'button', 'aria-pressed': String(DS.prefs.view === v), title: v === 'grid' ? t('Siatka kart') : t('Lista'), 'aria-label': v === 'grid' ? t('Siatka kart') : t('Lista'),
         onclick: () => { DS.prefs.view = v; DS.applyPrefs(); DS.render(); } }, ic(v === 'grid' ? 'layout-grid' : 'list', 16))));
-    const nextAll = d.schedules.filter((s) => s.enabled && s.next).sort((a, b) => a.next.ts - b.next.ts)[0];
     DS.put(wrap,
-      h('p', { class: 'ds-muted' }, t('Tu widzisz wszystkie kontenery i stosy Compose. Kliknij ikonę zegara na karcie, aby zaplanować uruchamianie lub zatrzymywanie, albo użyj przycisków, aby zadziałać od razu.')),
-      nextAll ? h('div', { class: 'ds-banner info' }, ic('clock'), h('div', null, h('b', null, t('Najbliższe zdarzenie: ')), DS.fmtTs(nextAll.next.ts), ' — ', DS.targetLabel(nextAll.target), ' → ', t(DS.ACTION[nextAll.next.action].short))) : null,
+      stats(() => { drawChips(); draw(); }),
+      h('p', { class: 'ds-muted' }, t('Tu widzisz wszystkie kontenery i stosy Compose. Kliknij ikonę kalendarza na karcie, aby zaplanować uruchamianie lub zatrzymywanie, albo użyj kolorowych przycisków, aby zadziałać od razu.')),
       h('div', { class: 'ds-row' },
         h('div', { class: 'ds-search' }, ic('search', 16), h('input', { class: 'ds-input', type: 'search', placeholder: t('Szukaj po nazwie lub obrazie…'), 'aria-label': t('Szukaj'), value: S.q, oninput: (e) => { S.q = e.target.value; draw(); } })), view),
       chipBox, selbar, list);
     DS.redrawDash = draw;
     draw();
     return wrap;
+  }
+
+  /** Kafelki podsumowania. Kafelki stanu działają jak filtry (drugie kliknięcie zdejmuje filtr). */
+  function stats(redraw) {
+    const d = DS.data, items = allItems();
+    const run = items.filter((x) => x.state === 'running').length, part = items.filter((x) => x.state === 'partial').length;
+    const stopped = items.length - run - part, en = d.schedules.filter((s) => s.enabled).length;
+    const nextAll = d.schedules.filter((s) => s.enabled && s.next).sort((a, b) => a.next.ts - b.next.ts)[0];
+    const box = h('div', { class: 'ds-stats' });
+    const tile = (cls, icon, label, value, sub, opts) => h('button', Object.assign({ type: 'button', class: 'ds-stat ' + cls }, opts),
+      h('span', { class: 'ds-sico' }, ic(icon, 22)), h('span', { class: 'ds-stat-tx' }, h('span', { class: 'ds-stat-l' }, label), h('span', { class: 'ds-stat-v' }, value), h('span', { class: 'ds-stat-s', title: sub }, sub)));
+    const filt = (id) => ({ 'aria-pressed': String(S.filter === id), onclick: () => { S.filter = S.filter === id ? 'all' : id; draw(); redraw(); } });
+    const draw = () => DS.fill(box,
+      tile('c-start', 'play', t('Działa'), [String(run + part), ' ', h('small', null, '/ ' + items.length)], part ? t('w tym częściowo: {n}', { n: part }) : t('kontenerów i stosów'), Object.assign({ title: t('Pokaż tylko działające') }, filt('running'))),
+      tile('c-neutral', 'square', t('Zatrzymane'), String(stopped), t('kontenerów i stosów'), Object.assign({ title: t('Pokaż tylko zatrzymane') }, filt('stopped'))),
+      tile('c-accent', 'clock', t('Aktywne harmonogramy'), [String(en), ' ', h('small', null, '/ ' + d.schedules.length)], d.schedules.length - en ? t('wstrzymane: {n}', { n: d.schedules.length - en }) : t('wszystkie włączone'),
+        { title: t('Przejdź do harmonogramów'), onclick: () => { S.tab = 'sched'; DS.render(); } }),
+      nextAll
+        ? tile('c-' + nextAll.next.action, DS.ACTION[nextAll.next.action].icon, t('Następne zdarzenie'), DS.parts(nextAll.next.ts).hm,
+          DS.fmtDay(nextAll.next.ts) + ' · ' + t(DS.ACTION[nextAll.next.action].short) + ' ' + DS.targetLabel(nextAll.target) + ' · ' + DS.fmtRel(nextAll.next.ts),
+          { title: t('Przejdź do kalendarza'), onclick: () => { S.tab = 'cal'; DS.render(); } })
+        : tile('c-neutral', 'bell', t('Następne zdarzenie'), '—', t('nic nie jest zaplanowane'), { title: t('Utwórz harmonogram'), onclick: () => DS.editSchedule(null) }));
+    draw();
+    return box;
   }
 
   function card(it) {
@@ -123,16 +161,18 @@
       h('div', { class: 'ds-card-top' },
         h('div', { class: 'ds-avatar' }, it.icon ? h('img', { src: it.icon, alt: '', loading: 'lazy', referrerPolicy: 'no-referrer', onerror: (e) => e.target.replaceWith(ic(it.type === 'stack' ? 'layers' : 'box', 22)) }) : ic(it.type === 'stack' ? 'layers' : 'box', 22)),
         h('div', { class: 'ds-card-main' }, h('div', { class: 'ds-card-name', title: it.title }, it.title), h('div', { class: 'ds-card-sub', title: it.sub }, it.sub))),
-      h('div', { class: 'ds-row' }, h('span', { class: 'ds-pill ' + stc }, t(stl)), it.type === 'stack' ? h('span', { class: 'ds-tag' }, ic('layers', 12), t('stos')) : null,
-        it.tag ? h('span', { class: 'ds-tag' }, it.tag) : null, prot ? h('span', { class: 'ds-tag', title: t('Harmonogram nie zatrzyma tej pozycji') }, ic('shield-check', 12), t('chroniony')) : null),
-      h('div', { class: 'ds-next' }, next ? [ic('clock', 14), DS.fmtTs(next.ev.ts) + ' → ' + t(DS.ACTION[next.ev.action].short) + (next.via ? ' (' + next.via + ')' : '')] : [ic('clock', 14), t('brak zaplanowanych zdarzeń')]),
+      h('div', { class: 'ds-row', style: 'gap:6px' }, h('span', { class: 'ds-pill ' + stc }, t(stl)), it.type === 'stack' ? h('span', { class: 'ds-tag' }, ic('layers', 12), t('stos')) : null,
+        it.tag ? h('span', { class: 'ds-tag' }, it.tag) : null, prot ? h('span', { class: 'ds-tag prot', title: t('Harmonogram nie zatrzyma tej pozycji') }, ic('shield-check', 12), t('chroniony')) : null),
+      next
+        ? h('div', { class: 'ds-next c-' + next.ev.action, title: DS.fmtRel(next.ev.ts) }, ic('clock', 14), h('span', null, DS.fmtTs(next.ev.ts) + ' · ', h('b', null, t(DS.ACTION[next.ev.action].short)), next.via ? ' (' + next.via + ')' : ''))
+        : h('div', { class: 'ds-next' }, ic('clock', 14), t('brak zaplanowanych zdarzeń')),
       h('div', { class: 'ds-card-actions' },
-        btn('', 'play', { cls: 'icon good', title: t('Uruchom teraz'), disabled: it.state === 'running', onclick: () => DS.runAction(target, 'start', [el]) }),
-        btn('', 'square', { cls: 'icon danger', title: t('Zatrzymaj teraz'), disabled: !on, onclick: () => DS.runAction(target, 'stop', [el]) }),
-        btn('', 'rotate-cw', { cls: 'icon', title: t('Restart teraz'), onclick: () => DS.runAction(target, 'restart', [el]) }),
+        btn(t('Uruchom'), 'play', { cls: 'sm good keep', title: t('Uruchom teraz'), disabled: it.state === 'running', onclick: () => DS.runAction(target, 'start', [el]) }),
+        btn(t('Zatrzymaj'), 'square', { cls: 'sm danger keep', title: t('Zatrzymaj teraz'), disabled: !on, onclick: () => DS.runAction(target, 'stop', [el]) }),
+        btn(t('Restart'), 'rotate-cw', { cls: 'sm info keep', title: t('Restart teraz'), onclick: () => DS.runAction(target, 'restart', [el]) }),
         h('span', { class: 'ds-grow' }),
-        btn('', 'shield-check', { cls: 'icon ' + (prot ? 'good' : ''), title: prot ? t('Chroniony — kliknij, aby zdjąć ochronę') : t('Chroń przed zatrzymaniem przez harmonogram'), onclick: () => toggleProtect(it) }),
-        btn('', 'calendar-days', { cls: 'icon', title: t('Dodaj harmonogram dla tej pozycji'), onclick: () => DS.editSchedule({ target: { type: it.type, name: it.name } }) })));
+        btn('', 'shield-check', { cls: 'icon sm ' + (prot ? 'good' : ''), title: prot ? t('Chroniony — kliknij, aby zdjąć ochronę') : t('Chroń przed zatrzymaniem przez harmonogram'), onclick: () => toggleProtect(it) }),
+        btn('', 'calendar-days', { cls: 'icon sm acc', title: t('Dodaj harmonogram dla tej pozycji'), onclick: () => DS.editSchedule({ target: { type: it.type, name: it.name } }) })));
     return el;
   }
 
@@ -153,20 +193,25 @@
       h('p', null, t('Przykład: „Plex zatrzymaj o 23:00 od poniedziałku do piątku, uruchom o 7:00”.')), h('div', { style: 'margin-top:12px' }, btn(t('Utwórz pierwszy harmonogram'), 'plus', { cls: 'primary keep', onclick: () => DS.editSchedule(null) })));
     const rows = d.schedules.map((s) => {
       const a = DS.ACTION[s.action];
-      return h('tr', null,
+      const tIcon = s.target.type === 'group' ? 'users' : s.target.type === 'stack' ? 'layers' : 'box';
+      const tType = s.target.type === 'group' ? t('grupa') : s.target.type === 'stack' ? t('stos') : t('kontener');
+      return h('tr', { class: s.enabled ? '' : 'off' },
         h('td', null, DS.sw(s.enabled, async (v) => { const r = await DS.api('toggle_schedule', { id: s.id, enabled: v }); if (!r.ok) DS.toast(r.error, 'err'); DS.refresh(true); }, t('Włącz lub wyłącz ten harmonogram bez usuwania'))),
-        h('td', null, h('b', null, DS.targetLabel(s.target)), s.label ? h('div', { class: 'ds-small ds-muted' }, s.label) : null),
-        h('td', null, h('span', { class: 'a-' + s.action }, h('span', { class: 'ds-dot' }), t(a.label)), h('div', { class: 'ds-small ds-muted' }, s.description)),
-        h('td', { class: 'ds-small ds-muted' }, s.date_from || s.date_to ? (s.date_from || '…') + ' → ' + (s.date_to || '…') : t('zawsze')),
-        h('td', { class: 'ds-nowrap' }, s.enabled && s.next ? DS.fmtTs(s.next.ts) + ' · ' + t(DS.ACTION[s.next.action].short) : h('span', { class: 'ds-faint' }, s.enabled ? t('brak') : t('wyłączony'))),
+        h('td', null, h('div', { class: 'ds-tgt' }, h('span', { class: 'ds-tgt-ic' }, ic(tIcon, 18)),
+          h('div', { style: 'min-width:0' }, h('b', null, DS.targetLabel(s.target)), h('div', { class: 'ds-small ds-muted' }, s.label ? tType + ' · ' + s.label : tType)))),
+        h('td', null, h('span', { class: 'ds-act c-' + s.action }, ic(a.icon, 15), t(a.label)), h('div', { class: 'ds-rule' }, s.description)),
+        h('td', { class: 'ds-muted' }, s.date_from || s.date_to ? (s.date_from || '…') + ' → ' + (s.date_to || '…') : t('zawsze')),
+        h('td', { class: 'ds-nowrap' }, s.enabled && s.next
+          ? h('div', { class: 'ds-nxt' }, h('b', null, DS.parts(s.next.ts).hm), h('span', null, DS.fmtDay(s.next.ts) + ' · ' + t(DS.ACTION[s.next.action].short), h('span', { class: 'ds-rel' }, DS.fmtRel(s.next.ts))))
+          : s.enabled ? h('span', { class: 'ds-faint' }, t('brak')) : h('span', { class: 'ds-pill warn' }, t('Wstrzymany'))),
         h('td', null, h('div', { class: 'ds-actions' },
-          btn('', 'flask-conical', { cls: 'icon', title: t('Symulacja — pokaż, co by się wykonało, bez wykonywania'), onclick: () => simulate(s) }),
+          btn('', 'flask-conical', { cls: 'icon sim', title: t('Symulacja — pokaż, co by się wykonało, bez wykonywania'), onclick: () => simulate(s) }),
           btn('', 'copy', { cls: 'icon', title: t('Duplikuj'), onclick: () => { const c = JSON.parse(JSON.stringify(s)); delete c.id; DS.editSchedule(c); } }),
-          btn('', 'pencil', { cls: 'icon', title: t('Edytuj'), onclick: () => DS.editSchedule(s) }),
+          btn('', 'pencil', { cls: 'icon acc', title: t('Edytuj'), onclick: () => DS.editSchedule(s) }),
           btn('', 'trash-2', { cls: 'icon danger', title: t('Usuń'), onclick: async () => { if (await DS.confirm(t('Usunąć harmonogram?'), t('„{d}” dla {n} zostanie trwale usunięty. Jeśli chcesz tylko wstrzymać, użyj przełącznika.', { d: s.description, n: DS.targetLabel(s.target) }), t('Usuń'), true)) { const r = await DS.api('delete_schedule', { id: s.id }); r.ok ? DS.toast(t('Usunięto')) : DS.toast(r.error, 'err'); DS.refresh(true); } } }))));
     });
-    return h('div', { class: 'ds-panel' }, h('p', { class: 'ds-muted', style: 'margin-bottom:10px' }, t('Przełącznik po lewej wstrzymuje harmonogram bez usuwania. Ikona probówki pokazuje, co by się stało — niczego nie uruchamia.')),
-      h('div', { class: 'ds-tablewrap' }, h('table', { class: 'ds-table' }, h('thead', null, h('tr', null, ['Aktywny', 'Cel', 'Co się dzieje', 'Okres', 'Następne zdarzenie', ''].map((x) => h('th', null, t(x))))), h('tbody', null, rows))));
+    return h('div', { class: 'ds-panel' }, h('p', { class: 'ds-muted', style: 'margin-bottom:10px' }, t('Przełącznik po lewej wstrzymuje harmonogram bez usuwania. Fioletowa probówka pokazuje, co by się stało — niczego nie uruchamia.')),
+      h('div', { class: 'ds-tablewrap' }, h('table', { class: 'ds-table' }, h('thead', null, h('tr', null, ['Aktywny', 'Cel', 'Co się dzieje', 'Okres', 'Następne zdarzenie', 'Akcje'].map((x) => h('th', null, t(x))))), h('tbody', null, rows))));
   }
 
   async function simulate(s) {
@@ -277,7 +322,7 @@
     const row = (title, desc, ctl) => h('div', { class: 'ds-set' }, h('div', null, h('b', null, title), h('div', { class: 'ds-hint' }, desc)), ctl);
     const num = (key, min, max) => h('input', { class: 'ds-input', type: 'number', min, max, value: s[key], 'aria-label': key, onchange: (e) => save({ [key]: e.target.value }) });
     const sw = (key, label) => DS.sw(s[key], (v) => save({ [key]: v }), label);
-    const themes = [['szron', 'Szron', 'linear-gradient(150deg,#0a1322,#2a6df4)'], ['obsydian', 'Obsydian', 'linear-gradient(150deg,#0b0b0e,#5c5c78)'], ['zmierzch', 'Zmierzch', 'linear-gradient(150deg,#150c27,#a23cf0)']];
+    const themes = [['grafit', 'Grafit', 'linear-gradient(150deg,#0b0d12,#2b3550)'], ['szron', 'Szron', 'linear-gradient(150deg,#0a1322,#2a6df4)'], ['obsydian', 'Obsydian', 'linear-gradient(150deg,#0b0b0e,#5c5c78)'], ['zmierzch', 'Zmierzch', 'linear-gradient(150deg,#150c27,#a23cf0)']];
     const accents = { blue: '#0a84ff', teal: '#2fd3c4', green: '#34c759', orange: '#ff9f0a', pink: '#ff4f7b', violet: '#a78bfa' };
     const pref = (k, v) => { DS.prefs[k] = v; DS.applyPrefs(); DS.render(); };
     const file = h('input', { type: 'file', accept: 'application/json,.json', hidden: true, onchange: (e) => importFile(e.target.files[0]) });

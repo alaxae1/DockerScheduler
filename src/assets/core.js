@@ -79,8 +79,14 @@
 
   /* ---------- preferencje (tylko ta przeglądarka — bez zapisów na pendrive) ---------- */
   const PREF_KEY = 'ds.prefs.v1';
-  DS.prefs = { theme: 'szron', accent: 'blue', density: 'comfortable', view: 'grid' };
-  try { Object.assign(DS.prefs, JSON.parse(localStorage.getItem(PREF_KEY) || '{}')); } catch (e) { /* tryb prywatny */ }
+  DS.prefs = { theme: 'grafit', accent: 'blue', density: 'comfortable', view: 'grid', rev: 3 };
+  try {
+    const saved = JSON.parse(localStorage.getItem(PREF_KEY) || '{}');
+    /* 0.3.0: jednorazowe przejście na nowy domyślny wygląd „Grafit”. Gęstość i widok zostają; motyw można przywrócić w Ustawieniach. */
+    if (saved && typeof saved === 'object' && (saved.rev || 0) < 3) { delete saved.theme; delete saved.accent; }
+    Object.assign(DS.prefs, saved, { rev: 3 });
+  } catch (e) { /* tryb prywatny */ }
+  if (!['grafit', 'szron', 'obsydian', 'zmierzch'].includes(DS.prefs.theme)) DS.prefs.theme = 'grafit';
   DS.applyPrefs = () => {
     root.dataset.theme = DS.prefs.theme; root.dataset.accent = DS.prefs.accent; root.dataset.density = DS.prefs.density;
     const lay = shadow.getElementById('ds-layer'); if (lay) { lay.dataset.accent = DS.prefs.accent; lay.dataset.theme = DS.prefs.theme; }
@@ -122,6 +128,20 @@
     const day = dayDiff === 0 ? t('dziś') : dayDiff === 1 ? t('jutro') : DS.DAYS[p.dow - 1] + ' ' + String(p.d).padStart(2, '0') + '.' + String(p.m).padStart(2, '0');
     return day + ' ' + p.hm;
   };
+
+  /** Względny czas do zdarzenia: „za 12 min”, „za 3 h 30 min”, „za 4 dni”. */
+  DS.fmtRel = (ts) => {
+    const now = DS.data ? DS.data.now : Math.floor(Date.now() / 1000);
+    const m = Math.max(0, Math.round((ts - now) / 60));
+    if (m < 1) return t('za chwilę');
+    if (m < 60) return t('za {m} min', { m });
+    const hh = Math.floor(m / 60), mm = m % 60;
+    if (hh < 24) return mm ? t('za {h} h {m} min', { h: hh, m: mm }) : t('za {h} h', { h: hh });
+    const d = Math.round(m / 1440);
+    return d === 1 ? t('za 1 dzień') : t('za {d} dni', { d });
+  };
+  /** Sam dzień zdarzenia (bez godziny): „dziś”, „jutro”, „nd 06.12”. */
+  DS.fmtDay = (ts) => DS.fmtTs(ts).replace(/ \d\d:\d\d$/, '');
 
   DS.ACTION = {
     start: { label: 'Uruchom', icon: 'play', short: 'uruchom' },
