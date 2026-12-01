@@ -1,0 +1,16 @@
+#!/usr/bin/php -q
+<?php
+/** Po starcie Dockera / zamontowaniu dysków: przywraca cron i (opcjonalnie) uzgadnia stan okien. */
+declare(strict_types=1);
+require_once dirname(__DIR__) . '/include/bootstrap.php';
+
+use DS\{Config, Cron, Executor, Util};
+
+$cfg = Config::load();
+$mode = $argv[1] ?? 'cron';
+Cron::sync($cfg);
+Cron::reload();
+if ($mode !== 'docker' || empty($cfg['settings']['enabled']) || empty($cfg['settings']['reconcile_on_start'])) exit(0);
+
+sleep((int)$cfg['settings']['boot_delay']); // czas na autostart kontenerów Unraid
+(new Executor($cfg))->reconcile(Util::now(), Util::tz());

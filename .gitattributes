@@ -1,0 +1,3 @@
+# Unraid uruchamia skrypty z .plg przez bash — wymagane końce linii LF
+* text=auto eol=lf
+*.plg text eol=lf

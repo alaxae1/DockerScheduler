@@ -1,0 +1,216 @@
+/* Docker Scheduler — rdzeń UI. JS służy wyłącznie do interfejsu; cała logika harmonogramu jest w PHP. */
+(function () {
+  'use strict';
+  const DS = (window.DS = window.DS || {});
+  /* Shadow DOM: pełna izolacja stylów od webGUI Unraid (jego globalne reguły dla button/input/select nie mają tu wstępu). */
+  const host = document.getElementById('ds-host');
+  const shadow = host.attachShadow({ mode: 'open' });
+  const root = document.createElement('div');
+  root.id = 'ds-root';
+  const link = document.createElement('link');
+  link.rel = 'stylesheet'; link.href = host.dataset.css;
+  root.style.visibility = 'hidden';                       // bez migania niestylowanej treści
+  const reveal = () => { root.style.visibility = ''; };
+  link.onload = reveal; link.onerror = reveal; setTimeout(reveal, 3000);
+  shadow.appendChild(link); shadow.appendChild(root);
+  DS.root = root; DS.host = host; DS.shadow = shadow;
+
+  /* ---------- i18n: kluczem jest tekst polski; dodatkowy język = obiekt {pl: tłumaczenie} w window.DS_LANG ---------- */
+  DS.t = (s, vars) => {
+    let out = (window.DS_LANG && window.DS_LANG[s]) || s;
+    if (vars) for (const k in vars) out = out.split('{' + k + '}').join(String(vars[k]));
+    return out;
+  };
+  const t = DS.t;
+
+  /* ---------- DOM (zawsze textContent — brak wstrzykiwania HTML z danych) ---------- */
+  DS.h = function h(tag, attrs, ...kids) {
+    const el = document.createElement(tag);
+    for (const k in attrs || {}) {
+      const v = attrs[k];
+      if (v == null || v === false) continue;
+      if (k === 'class') el.className = v;
+      else if (k.startsWith('on') && typeof v === 'function') el.addEventListener(k.slice(2), v);
+      else if (k === 'for') el.htmlFor = v;
+      else if (k === 'style') el.setAttribute('style', v);
+      else if (k in el && typeof v !== 'object' && !k.startsWith('aria') && k !== 'list') el[k] = v;
+      else el.setAttribute(k, v === true ? '' : v);
+    }
+    const add = (c) => {
+      if (c == null || c === false) return;
+      if (Array.isArray(c)) c.forEach(add);
+      else el.appendChild(c.nodeType ? c : document.createTextNode(String(c)));
+    };
+    kids.forEach(add);
+    return el;
+  };
+  const h = DS.h;
+  /** Dodaje dzieci, pomijając null/false (Node.append(null) wstawiłoby tekst „null”). */
+  DS.put = (p, ...kids) => { kids.flat(Infinity).forEach((c) => { if (c != null && c !== false) p.appendChild(c.nodeType ? c : document.createTextNode(String(c))); }); return p; };
+  DS.fill = (p, ...kids) => { p.replaceChildren(); return DS.put(p, ...kids); };
+  /** Warstwa dla modali i toastów — ma klasę .dsx, więc dziedziczy te same style co #ds-root (odporne na CSS Unraid). */
+  let layer;
+  DS.layer = () => { if (!layer) { layer = h('div', { class: 'dsx', id: 'ds-layer' }); layer.dataset.accent = DS.prefs.accent; layer.dataset.theme = DS.prefs.theme; shadow.appendChild(layer); } return layer; };
+  root.classList.add('dsx');
+
+  /** Ikona Lucide (zaufany, wbudowany zestaw). */
+  DS.ic = (name, size = 18) => {
+    const s = h('span', { class: 'ds-ic', 'aria-hidden': 'true' });
+    const inner = (window.DS_ICONS || {})[name] || '';
+    s.innerHTML = '<svg xmlns="http://www.w3.org/2000/svg" width="' + size + '" height="' + size + '" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">' + inner + '</svg>';
+    return s;
+  };
+  const ic = DS.ic;
+
+  DS.btn = (label, icon, opts = {}) =>
+    h('button', { type: 'button', class: 'ds-btn ' + (opts.cls || ''), title: opts.title || label, 'aria-label': opts.title || label, onclick: opts.onclick, disabled: opts.disabled },
+      icon ? ic(icon, opts.size || 16) : null, label ? h('span', { class: 'lbl' }, label) : null);
+
+  DS.sw = (on, onchange, label) =>
+    h('button', { type: 'button', class: 'ds-switch', role: 'switch', 'aria-checked': String(!!on), 'aria-label': label || '', title: label || '',
+      onclick: (e) => { const b = e.currentTarget; const nv = b.getAttribute('aria-checked') !== 'true'; b.setAttribute('aria-checked', String(nv)); onchange(nv); } });
+
+  /** Przycisk „Co to znaczy?” — rozwija wyjaśnienie prostym językiem. */
+  DS.help = (text) => {
+    const box = h('div', { class: 'ds-help', hidden: true, role: 'note' }, text);
+    const b = h('button', { type: 'button', class: 'ds-qm', 'aria-expanded': 'false', onclick: () => { box.hidden = !box.hidden; b.setAttribute('aria-expanded', String(!box.hidden)); } }, ic('circle-help', 14), t('Co to znaczy?'));
+    return h('div', null, b, box);
+  };
+
+  /* ---------- preferencje (tylko ta przeglądarka — bez zapisów na pendrive) ---------- */
+  const PREF_KEY = 'ds.prefs.v1';
+  DS.prefs = { theme: 'szron', accent: 'blue', density: 'comfortable', view: 'grid' };
+  try { Object.assign(DS.prefs, JSON.parse(localStorage.getItem(PREF_KEY) || '{}')); } catch (e) { /* tryb prywatny */ }
+  DS.applyPrefs = () => {
+    root.dataset.theme = DS.prefs.theme; root.dataset.accent = DS.prefs.accent; root.dataset.density = DS.prefs.density;
+    const lay = shadow.getElementById('ds-layer'); if (lay) { lay.dataset.accent = DS.prefs.accent; lay.dataset.theme = DS.prefs.theme; }
+    try { localStorage.setItem(PREF_KEY, JSON.stringify(DS.prefs)); } catch (e) { /* ignore */ }
+  };
+  DS.applyPrefs();
+
+  /* ---------- API ---------- */
+  DS.api = async (action, data = {}) => {
+    if (window.DS_DEMO) return window.DS_DEMO_API(action, data);
+    let res;
+    try {
+      res = await fetch(host.dataset.api, {
+        method: 'POST', credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': host.dataset.csrf || '' },
+        body: JSON.stringify(Object.assign({ action }, data)),
+      });
+    } catch (e) { return { ok: false, error: t('Brak połączenia z serwerem') }; }
+    let j; try { j = await res.json(); } catch (e) { j = null; }
+    if (!j) return { ok: false, error: t('Nieoczekiwana odpowiedź serwera (HTTP {code}). Odśwież stronę — sesja mogła wygasnąć.', { code: res.status }) };
+    if (j.error && /csrf_token/.test(j.error)) j.error = t('Sesja wygasła — odśwież stronę.');
+    return j;
+  };
+
+  /* ---------- czas w strefie SERWERA (Intl) ---------- */
+  const fmtCache = {};
+  DS.parts = (ts) => {
+    const tz = (DS.data && DS.data.tz) || 'UTC';
+    const f = (fmtCache[tz] = fmtCache[tz] || new Intl.DateTimeFormat('en-GB', { timeZone: tz, hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', weekday: 'short' }));
+    const o = {}; f.formatToParts(new Date(ts * 1000)).forEach((p) => (o[p.type] = p.value));
+    const dow = { Mon: 1, Tue: 2, Wed: 3, Thu: 4, Fri: 5, Sat: 6, Sun: 7 }[o.weekday];
+    return { y: +o.year, m: +o.month, d: +o.day, h: +o.hour, mi: +o.minute, dow, date: o.year + '-' + o.month + '-' + o.day, hm: o.hour + ':' + o.minute };
+  };
+  DS.DAYS = ['pn', 'wt', 'śr', 'cz', 'pt', 'sb', 'nd'];
+  DS.DAYS_FULL = ['poniedziałek', 'wtorek', 'środa', 'czwartek', 'piątek', 'sobota', 'niedziela'];
+  DS.fmtTs = (ts) => {
+    const p = DS.parts(ts), now = DS.parts(DS.data ? DS.data.now : Math.floor(Date.now() / 1000));
+    const dayDiff = Math.round((Date.UTC(p.y, p.m - 1, p.d) - Date.UTC(now.y, now.m - 1, now.d)) / 86400);
+    const day = dayDiff === 0 ? t('dziś') : dayDiff === 1 ? t('jutro') : DS.DAYS[p.dow - 1] + ' ' + String(p.d).padStart(2, '0') + '.' + String(p.m).padStart(2, '0');
+    return day + ' ' + p.hm;
+  };
+
+  DS.ACTION = {
+    start: { label: 'Uruchom', icon: 'play', short: 'uruchom' },
+    stop: { label: 'Zatrzymaj', icon: 'square', short: 'zatrzymaj' },
+    restart: { label: 'Restart', icon: 'rotate-cw', short: 'restart' },
+    run_window: { label: 'Działa w przedziale', icon: 'sun', short: 'działa w przedziale' },
+    off_window: { label: 'Wyłączony w przedziale', icon: 'moon', short: 'wyłączony w przedziale' },
+  };
+  DS.STATE = {
+    running: ['Działa', 'ok'], stopped: ['Zatrzymany', ''], partial: ['Częściowo', 'warn'], down: ['Nie utworzony', ''],
+    paused: ['Wstrzymany', 'warn'], restarting: ['Restartuje', 'info'], created: ['Utworzony', ''], other: ['Inny', ''],
+  };
+
+  /* ---------- toasty i modale ---------- */
+  let toasts;
+  DS.toast = (msg, kind = 'ok', ms = 5000) => {
+    if (!toasts) { toasts = h('div', { class: 'ds-toasts', role: 'status', 'aria-live': 'polite' }); DS.layer().appendChild(toasts); }
+    const el = h('div', { class: 'ds-toast ' + kind }, msg);
+    toasts.appendChild(el);
+    setTimeout(() => el.remove(), ms);
+  };
+
+  DS.openModal = (build, opts = {}) => {
+    const prev = shadow.activeElement || document.activeElement;
+    const overlay = h('div', { class: 'ds-overlay' });
+    const modal = h('div', { class: 'ds-modal', role: 'dialog', 'aria-modal': 'true', style: opts.width ? 'width:min(' + opts.width + 'px,100%)' : null });
+    const close = () => { document.removeEventListener('keydown', onKey); overlay.remove(); DS.modalOpen = Math.max(0, (DS.modalOpen || 1) - 1); if (prev && prev.focus) try { prev.focus(); } catch (e) { /* */ } };
+    const onKey = (e) => { if (e.key === 'Escape' && opts.dismiss !== false) close(); };
+    document.addEventListener('keydown', onKey);
+    overlay.addEventListener('mousedown', (e) => { if (e.target === overlay && opts.dismiss !== false) close(); });
+    build(modal, close);
+    overlay.appendChild(modal);
+    DS.layer().appendChild(overlay);
+    DS.modalOpen = (DS.modalOpen || 0) + 1;
+    const coarse = window.matchMedia && window.matchMedia('(pointer:coarse)').matches; // na dotyku nie wymuszamy fokusu (klawiatura + zoom iOS)
+    modal.tabIndex = -1; if (!coarse) modal.focus({ preventScroll: true });   // fokus na oknie, nie na przycisku „zamknij”
+    return close;
+  };
+
+  /** Potwierdzenie z listą ostrzeżeń. Zwraca Promise<boolean>. */
+  DS.confirm = (title, lines, okLabel = t('Potwierdzam'), danger = false) =>
+    new Promise((resolve) => {
+      let done = false;
+      const fin = (v, close) => { if (!done) { done = true; close(); resolve(v); } };
+      DS.openModal((m, close) => {
+        m.appendChild(h('h2', null, title));
+        m.appendChild(h('div', { class: 'ds-stack', style: 'margin-top:10px' }, (Array.isArray(lines) ? lines : [lines]).map((l) => h('div', { class: 'ds-banner ' + (danger ? 'warn' : 'info') }, ic('triangle-alert', 18), h('div', null, l)))));
+        m.appendChild(h('div', { class: 'ds-modal-foot' },
+          DS.btn(t('Anuluj'), 'x', { onclick: () => fin(false, close) }),
+          DS.btn(okLabel, 'check', { cls: danger ? 'primary' : 'primary', onclick: () => fin(true, close) })));
+      }, { width: 520 });
+    });
+
+  DS.byName = (list, key, val) => list.find((x) => x[key] === val);
+  DS.targetLabel = (tg) => {
+    if (!tg) return '?';
+    if (tg.type === 'group') { const g = DS.byName(DS.data.groups, 'id', tg.id); return g ? t('grupa') + ' „' + g.name + '”' : t('grupa (usunięta)'); }
+    if (tg.type === 'stack') return t('stos') + ' ' + tg.name;
+    return tg.name;
+  };
+  DS.targetKey = (tg) => (tg.type === 'group' ? 'group:' + tg.id : tg.type + ':' + tg.name);
+  DS.isProtected = (type, name) => DS.data.protected.some((p) => p.type === type && p.name === name);
+
+  /** Odświeża dane z serwera i przerysowuje widok. */
+  DS.refresh = async (quiet) => {
+    const r = await DS.api('state');
+    if (!r.ok) { if (!quiet) DS.toast(r.error || t('Nie udało się pobrać danych'), 'err'); return false; }
+    DS.data = r;
+    DS.render && DS.render();
+    return true;
+  };
+
+  DS.runAction = async (targets, action, busyEls) => {
+    busyEls && busyEls.forEach((e) => e.classList.add('ds-busy'));
+    try {
+      let r = await DS.api('act', { targets, action });
+      if (r.ok && r.needs_confirm) {
+        const ok = await DS.confirm(action === 'stop' ? t('Na pewno zatrzymać?') : t('Na pewno zrestartować?'), r.warnings, DS.ACTION[action].label, true);
+        if (!ok) return;
+        r = await DS.api('act', { targets, action, confirm: true });
+      }
+      if (!r.ok) { DS.toast(r.error, 'err'); return; }
+      const cnt = (k) => r.results.filter((x) => x.result === k).length;
+      const msg = [];
+      if (cnt('ok')) msg.push(t('{n} wykonano', { n: cnt('ok') }));
+      if (cnt('dry-run')) msg.push(t('{n} symulacja (nic nie zmieniono)', { n: cnt('dry-run') }));
+      if (cnt('skipped')) msg.push(t('{n} pominięto: {why}', { n: cnt('skipped'), why: r.results.filter((x) => x.result === 'skipped').map((x) => x.target + ' — ' + x.message).join('; ') }));
+      if (cnt('error')) msg.push(t('{n} błąd: {why}', { n: cnt('error'), why: r.results.filter((x) => x.result === 'error').map((x) => x.target + ' — ' + x.message).join('; ') }));
+      DS.toast(msg.join(' · '), cnt('error') ? 'err' : cnt('skipped') ? 'warn' : 'ok', 8000);
+    } finally { busyEls && busyEls.forEach((e) => e.classList.remove('ds-busy')); await DS.refresh(true); }
+  };
+})();

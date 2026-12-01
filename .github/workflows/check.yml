@@ -1,0 +1,32 @@
+name: Kontrola wtyczki
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Instalacja narzędzi
+        run: sudo apt-get update -q && sudo apt-get install -yq --no-install-recommends libxml2-utils php-cli
+
+      - name: Poprawność XML pliku .plg
+        run: xmllint --noout DockerScheduler.plg
+
+      - name: Składnia PHP
+        run: |
+          set -e
+          for f in $(find src -name '*.php') src/bin/ds-boot src/bin/ds-tick; do php -l "$f"; done
+
+      - name: Składnia skryptów bash
+        run: for f in src/event/* build.sh; do bash -n "$f"; done
+
+      - name: Zgodność .plg ze źródłami w src/
+        run: ./build.sh --check

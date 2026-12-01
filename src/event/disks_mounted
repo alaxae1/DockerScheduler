@@ -1,0 +1,4 @@
+#!/bin/bash
+# Po starcie: zarejestruj wpis crona z flash (Unraid odtwarza /etc przy każdym uruchomieniu).
+/usr/local/emhttp/plugins/DockerScheduler/bin/ds-boot cron >/dev/null 2>&1
+exit 0
