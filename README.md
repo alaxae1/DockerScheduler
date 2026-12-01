@@ -2,7 +2,7 @@
 
 Wtyczka Unraid do planowania uruchamiania, zatrzymywania i restartowania kontenerów Docker oraz stosów Docker Compose według harmonogramu. Interfejs znajdziesz w **Utilities → Docker Scheduler**.
 
-- **Wersja:** 0.2.2
+- **Wersja:** 0.3.0
 - **Wymagania:** Unraid 6.12.0 lub nowszy
 - **Plik wtyczki:** [`DockerScheduler.plg`](DockerScheduler.plg)
 
@@ -18,6 +18,7 @@ Wtyczka Unraid do planowania uruchamiania, zatrzymywania i restartowania kontene
 - Opcjonalne uzgodnienie stanu okien po starcie Dockera (np. po restarcie serwera w środku okna).
 - **Eksport i import** konfiguracji.
 - Diagnostyka: sprawdza, czy wpis crona jest w systemowym crontabie i kiedy był ostatni tick.
+- Interfejs w stylu Dark Frosted Glass: motywy **Grafit** (domyślny), Szron, Obsydian i Zmierzch, 6 kolorów akcentu, gęstość komfortowa lub kompaktowa. Każda akcja ma stały kolor: zielony uruchamia, czerwony zatrzymuje, niebieski restartuje, morski oznacza okno pracy, bursztynowy okno wyłączenia, a fioletowy symulację.
 
 Wtyczka nie działa w tle jako usługa. Jeden wpis crona co minutę uruchamia `ds-tick`, który wykonuje zdarzenia przypadające od poprzedniego ticka. Wpis istnieje tylko wtedy, gdy wtyczka jest włączona i ma aktywne harmonogramy.
 
@@ -33,7 +34,7 @@ Wtyczka nie działa w tle jako usługa. Jeden wpis crona co minutę uruchamia `d
    ```
    https://raw.githubusercontent.com/alaxae1/DockerScheduler/main/DockerScheduler.plg
    ```
-3. Kliknij **Install** i poczekaj na komunikat „Docker Scheduler 0.2.2 zainstalowany”.
+3. Kliknij **Install** i poczekaj na komunikat „Docker Scheduler 0.3.0 zainstalowany”.
 4. Otwórz **Utilities → Docker Scheduler**.
 
 ### Z pliku (repozytorium prywatne lub brak internetu)

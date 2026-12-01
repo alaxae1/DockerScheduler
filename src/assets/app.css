@@ -377,3 +377,132 @@
   .dsx .ds-modal-foot{gap:8px}
   .dsx .ds-modal-foot .ds-btn.ghost{flex:0 0 auto;padding:0 10px}
 }
+
+/* ============================================================================
+   v3 — „Grafit”: czytelność i kolory akcji (0.3.0)
+   Kolory akcji są wspólne dla wszystkich motywów: zielony uruchamia, czerwony zatrzymuje,
+   niebieski restartuje, morski = okno pracy, bursztynowy = okno wyłączenia, fiolet = symulacja.
+   ============================================================================ */
+#ds-root,#ds-layer{--a-start:#3ddc84;--a-stop:#ff6159;--a-restart:#5aa9ff;--a-won:#2fd3c4;--a-woff:#ffb340;--a-sim:#b78cff;--a-neutral:#9aa4b5;
+  --ok:#3ddc84;--err:#ff6159;--warn:#ffb340;--info:#5aa9ff;--muted:#c2c9d6;--faint:#939db0}
+#ds-root{font-size:15px;line-height:1.5}
+#ds-root[data-theme="grafit"]{--bg1:#0b0d12;--bg2:#181b24;--orb1:#2b5cff;--orb2:#6e3bff;--glass:rgba(255,255,255,.055);--glass2:rgba(255,255,255,.10);--glass-solid:#171a22;
+  --border:rgba(255,255,255,.13);--border2:rgba(255,255,255,.07);--text:#f5f7fa}
+#ds-root[data-theme="grafit"]::before{opacity:.22}#ds-root[data-theme="grafit"]::after{opacity:.14}
+#ds-root[data-theme="zmierzch"]{--muted:#d8c6d6;--faint:#a893a8}
+#ds-layer[data-theme="grafit"] .ds-modal{background:linear-gradient(160deg,rgba(32,36,46,.9),rgba(18,20,27,.94))}
+#ds-layer[data-theme="grafit"] .ds-modal-foot{background:linear-gradient(180deg,rgba(22,25,32,.8),rgba(16,18,24,.98))}
+#ds-layer[data-theme="grafit"] .ds-st .n{background:rgba(44,48,60,.95)}
+.dsx .ds-modal{--muted:#c2c9d6;--faint:#939db0;--ok:#3ddc84;--err:#ff6159;--warn:#ffb340;--info:#5aa9ff}
+.dsx .c-start{--c:var(--a-start)}.dsx .c-stop{--c:var(--a-stop)}.dsx .c-restart{--c:var(--a-restart)}.dsx .c-run_window{--c:var(--a-won)}
+.dsx .c-off_window{--c:var(--a-woff)}.dsx .c-sim{--c:var(--a-sim)}.dsx .c-neutral{--c:var(--a-neutral)}.dsx .c-accent{--c:var(--accent)}
+.dsx .a-start{--c:var(--a-start)}.dsx .a-stop{--c:var(--a-stop)}.dsx .a-restart{--c:var(--a-restart)}.dsx .a-run_window{--c:var(--a-won)}.dsx .a-off_window{--c:var(--a-woff)}
+
+/* nagłówek */
+.dsx .ds-logo{width:48px;height:48px;border-radius:15px;box-shadow:0 8px 24px var(--accent-soft),inset 0 1px 0 rgba(255,255,255,.35)}
+.dsx .ds-title h1{font-size:24px;font-weight:750;letter-spacing:-.02em;line-height:1.15}
+.dsx .ds-meta{display:flex;gap:7px;align-items:center;flex-wrap:wrap;margin-top:5px;font-size:13px;color:var(--muted)}
+.dsx .ds-mchip{display:inline-flex;align-items:center;gap:6px;height:24px;padding:0 9px;border-radius:99px;background:var(--glass);border:1px solid var(--border2);font-weight:560;white-space:nowrap}
+.dsx .ds-mchip.ok{color:var(--a-start);background:rgba(61,220,132,.1);border-color:rgba(61,220,132,.32)}
+.dsx .ds-mchip.warn{color:var(--a-woff);background:rgba(255,179,64,.1);border-color:rgba(255,179,64,.32)}
+.dsx .ds-mchip.err{color:var(--a-stop);background:rgba(255,97,89,.1);border-color:rgba(255,97,89,.32)}
+.dsx .ds-pulse{width:8px;height:8px;border-radius:50%;background:currentColor;box-shadow:0 0 0 3px rgba(255,255,255,.08)}
+
+/* zakładki: akcent na aktywnej */
+.dsx .ds-tabs{padding:5px;border-radius:16px;background:rgba(0,0,0,.28)}
+.dsx .ds-tab{position:relative;height:44px;padding:0 16px;font-size:14.5px;color:var(--muted)}
+.dsx .ds-tab[aria-selected="true"]{color:var(--text);background:linear-gradient(180deg,rgba(255,255,255,.14),rgba(255,255,255,.07));box-shadow:inset 0 1px 0 rgba(255,255,255,.14),0 2px 10px rgba(0,0,0,.3)}
+.dsx .ds-tab[aria-selected="true"] .ds-ic{color:var(--accent)}
+.dsx .ds-tab[aria-selected="true"]::after{content:"";position:absolute;left:16px;right:16px;bottom:3px;height:2px;border-radius:2px;background:var(--accent)}
+.dsx .ds-tab .ds-count{min-width:22px;height:22px;padding:0 7px;display:inline-grid;place-items:center;font-size:12px;font-weight:700;border-radius:99px;background:var(--accent);color:#fff}
+
+/* przyciski w kolorach akcji (podbarwione tło zamiast samego koloru ikony) */
+.dsx .ds-btn.good,.dsx .ds-btn.danger,.dsx .ds-btn.info,.dsx .ds-btn.warn,.dsx .ds-btn.sim,.dsx .ds-btn.acc{
+  --c:var(--a-neutral);color:var(--c);background:rgba(255,255,255,.04);background:color-mix(in srgb,var(--c) 13%,transparent);border-color:color-mix(in srgb,var(--c) 38%,transparent);box-shadow:none}
+.dsx .ds-btn.good{--c:var(--a-start)}.dsx .ds-btn.danger{--c:var(--a-stop)}.dsx .ds-btn.info{--c:var(--a-restart)}.dsx .ds-btn.warn{--c:var(--a-woff)}.dsx .ds-btn.sim{--c:var(--a-sim)}.dsx .ds-btn.acc{--c:var(--accent)}
+.dsx .ds-btn.good:hover:not(:disabled),.dsx .ds-btn.danger:hover:not(:disabled),.dsx .ds-btn.info:hover:not(:disabled),.dsx .ds-btn.warn:hover:not(:disabled),.dsx .ds-btn.sim:hover:not(:disabled),.dsx .ds-btn.acc:hover:not(:disabled){
+  background:color-mix(in srgb,var(--c) 24%,transparent);border-color:color-mix(in srgb,var(--c) 60%,transparent)}
+.dsx .ds-btn.good:disabled,.dsx .ds-btn.danger:disabled,.dsx .ds-btn.info:disabled{opacity:.32}
+
+/* pigułki i znaczniki */
+.dsx .ds-pill{height:26px;padding:0 10px;font-size:12.5px;font-weight:700;border:1px solid rgba(255,255,255,.12)}
+.dsx .ds-pill.ok{color:var(--a-start);background:rgba(61,220,132,.13);border-color:rgba(61,220,132,.32)}
+.dsx .ds-pill.warn{color:var(--a-woff);background:rgba(255,179,64,.13);border-color:rgba(255,179,64,.32)}
+.dsx .ds-pill.err{color:var(--a-stop);background:rgba(255,97,89,.13);border-color:rgba(255,97,89,.32)}
+.dsx .ds-pill.info{color:var(--a-restart);background:rgba(90,169,255,.13);border-color:rgba(90,169,255,.32)}
+.dsx .ds-pill:not(.ok):not(.warn):not(.err):not(.info){color:#c9d0dc}
+.dsx .ds-tag{height:24px;padding:0 9px;border-radius:8px;font-size:12.5px;font-weight:600;color:var(--muted)}
+.dsx .ds-tag.prot{color:var(--a-start);background:rgba(61,220,132,.12)}
+.dsx .ds-act{display:inline-flex;align-items:center;gap:7px;height:28px;padding:0 11px;border-radius:9px;font-size:13.5px;font-weight:700;white-space:nowrap;
+  color:var(--c,var(--accent));background:rgba(255,255,255,.06);background:color-mix(in srgb,var(--c,var(--accent)) 15%,transparent);border:1px solid color-mix(in srgb,var(--c,var(--accent)) 40%,transparent)}
+.dsx .ds-legend .ds-dot{width:10px;height:10px}
+
+/* kafelki podsumowania na pulpicie */
+.dsx .ds-stats{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:var(--gap)}
+.dsx .ds-stat{display:flex;gap:14px;align-items:center;padding:16px 18px;border-radius:20px;text-align:left;color:var(--text);cursor:pointer;width:100%;height:auto;
+  background:linear-gradient(180deg,rgba(255,255,255,.075),rgba(255,255,255,.035));border:1px solid var(--border);box-shadow:inset 0 1px 0 rgba(255,255,255,.07);transition:border-color .15s,transform .12s}
+.dsx .ds-stat:hover{border-color:rgba(255,255,255,.28);transform:translateY(-1px)}
+.dsx .ds-stat[aria-pressed="true"]{border-color:var(--c);box-shadow:0 0 0 1px var(--c),inset 0 1px 0 rgba(255,255,255,.07)}
+.dsx .ds-sico{width:46px;height:46px;border-radius:14px;flex:0 0 auto;display:grid;place-items:center;color:var(--c);background:rgba(255,255,255,.06);background:color-mix(in srgb,var(--c) 16%,transparent);border:1px solid color-mix(in srgb,var(--c) 38%,transparent)}
+.dsx .ds-stat-tx{display:flex;flex-direction:column;min-width:0}
+.dsx .ds-stat-l{font-size:13px;font-weight:600;color:var(--muted)}
+.dsx .ds-stat-v{font-size:28px;font-weight:750;letter-spacing:-.02em;line-height:1.15;font-variant-numeric:tabular-nums}
+.dsx .ds-stat-v small{font-size:16px;font-weight:600;color:var(--faint)}
+.dsx .ds-stat-s{font-size:13px;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+
+/* karty kontenerów */
+.dsx .ds-card{gap:13px;padding:18px;background:linear-gradient(180deg,rgba(255,255,255,.075),rgba(255,255,255,.035))}
+.dsx .ds-avatar{width:48px;height:48px;border-radius:14px;border:1px solid var(--border2)}
+.dsx .ds-card-name{font-size:15.5px;font-weight:680}
+.dsx .ds-card-sub{font-size:13px}
+.dsx .ds-next{gap:8px;font-size:13.5px;padding:9px 11px;border-radius:12px;background:rgba(0,0,0,.2);color:var(--muted)}
+.dsx .ds-next b{color:var(--c,var(--text));font-weight:700}
+.dsx .ds-card-actions{gap:7px}
+.dsx .ds-card-actions .ds-btn.sm{height:40px;padding:0 13px;border-radius:12px;font-size:13.5px}
+.dsx .ds-card-actions .ds-btn.icon.sm{width:40px;padding:0}
+.dsx .ds-cards.list .ds-next{flex:1 1 240px}
+
+/* lista harmonogramów */
+.dsx .ds-table th{font-size:12px;font-weight:700;letter-spacing:.08em;color:var(--faint);padding:10px 12px}
+.dsx .ds-table td{padding:14px 12px}
+.dsx .ds-table tr.off td{opacity:.6}
+.dsx .ds-tgt{display:flex;gap:12px;align-items:center;min-width:0}
+.dsx .ds-tgt-ic{width:42px;height:42px;border-radius:13px;flex:0 0 auto;display:grid;place-items:center;background:rgba(255,255,255,.09);border:1px solid var(--border2)}
+.dsx .ds-tgt b{font-size:15.5px;font-weight:680}
+.dsx .ds-rule{font-size:14px;color:var(--muted);margin-top:5px}
+.dsx .ds-nxt{display:flex;flex-direction:column;gap:3px}
+.dsx .ds-nxt b{font-size:21px;font-weight:750;letter-spacing:-.01em;line-height:1.1;font-variant-numeric:tabular-nums}
+.dsx .ds-nxt span{display:flex;gap:6px;align-items:center;flex-wrap:wrap;font-size:13.5px;color:var(--muted)}
+.dsx .ds-rel{display:inline-flex;align-items:center;height:22px;padding:0 8px;border-radius:7px;font-size:12.5px;font-weight:650;color:var(--text);background:rgba(255,255,255,.1);white-space:nowrap}
+.dsx .ds-table .ds-actions .ds-btn.icon{width:40px;height:40px}
+
+/* banery i pola nieco mocniejsze */
+.dsx .ds-banner{font-size:14px}
+.dsx .ds-hint{color:var(--muted);font-size:13px}
+
+@media (max-width:1100px){.dsx .ds-stats{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media (max-width:720px){
+  #ds-root{font-size:15px}
+  .dsx .ds-title h1{font-size:21px}
+  .dsx .ds-stat{flex-direction:column;align-items:flex-start;gap:10px;padding:14px}
+  .dsx .ds-stat-v{font-size:25px}
+  .dsx .ds-stat-s{white-space:normal}
+  .dsx .ds-table tr{padding:14px 12px;margin-top:10px;border:1px solid var(--border2);border-radius:16px;background:rgba(255,255,255,.04)}
+  .dsx .ds-table td{padding:5px 0}
+  .dsx .ds-card-actions .ds-btn.sm:not(.icon){flex:1 1 auto}
+  .dsx .ds-card-actions .ds-btn.icon.sm,.dsx .ds-table .ds-actions .ds-btn.icon{width:44px;height:44px}
+  .dsx .ds-meta>span:first-child{display:none}
+}
+.dsx .ds-table th:last-child{text-align:right}
+@media (max-width:420px){.dsx .ds-card-actions .ds-btn.keep .lbl{display:inline}.dsx .ds-card-actions .ds-btn.sm:not(.icon){padding:0 10px}}
+
+/* v3 — dopracowanie po testach: przyciski kart w dwóch równych rzędach, wyszukiwarka obok przełącznika widoku, nagłówek na telefonie */
+.dsx .ds-logo{flex:0 0 48px;min-height:48px;max-height:48px;box-shadow:0 6px 16px var(--accent-soft),inset 0 1px 0 rgba(255,255,255,.35)}
+.dsx .ds-row>.ds-search{flex:1 1 240px;width:auto}
+.dsx .ds-stat-s{white-space:normal}
+.dsx .ds-cards:not(.list) .ds-card-actions .ds-btn.good:not(.icon),.dsx .ds-cards:not(.list) .ds-card-actions .ds-btn.danger:not(.icon){flex:1 1 calc(50% - 4px);min-width:0}
+@media (max-width:420px){
+  #ds-root{padding:12px}
+  .dsx .ds-head .ds-row .ds-btn:not(.primary){flex:0 0 44px;width:44px;padding:0}
+  .dsx .ds-head .ds-row .ds-btn.primary{flex:1 1 auto;min-width:0;padding:0 12px}
+}
