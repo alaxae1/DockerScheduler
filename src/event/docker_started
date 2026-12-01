@@ -1,0 +1,4 @@
+#!/bin/bash
+# Docker wystartował: odtwórz cron i (opcjonalnie) uzgodnij stan okien — w tle, by nie blokować startu tablicy.
+nohup /usr/local/emhttp/plugins/DockerScheduler/bin/ds-boot docker >/dev/null 2>&1 &
+exit 0

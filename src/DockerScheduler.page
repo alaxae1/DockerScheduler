@@ -1,0 +1,38 @@
+Menu="Utilities"
+Title="Docker Scheduler"
+Icon="clock-o"
+---
+<?php
+/* Strona wtyczki. Token CSRF pochodzi z $var (var.ini) — endpoint api.php jest chroniony przez local_prepend.php Unraid.
+ * Wersjonowanie zasobów: skrót TREŚCI pliku (nie data modyfikacji — paczka ma stałe daty, więc przeglądarka
+ * mogłaby trzymać stary skrypt z poprzedniej wersji wtyczki). */
+$ds_base = '/plugins/DockerScheduler';
+$ds_dir  = '/usr/local/emhttp/plugins/DockerScheduler';
+$ds_v    = function (string $f) use ($ds_dir) { return @hash_file('crc32b', "$ds_dir/assets/$f") ?: '0'; };
+?>
+<div id="ds-host"
+     data-css="<?= $ds_base ?>/assets/app.css?v=<?= $ds_v('app.css') ?>"
+     data-api="<?= htmlspecialchars("$ds_base/api.php", ENT_QUOTES) ?>"
+     data-csrf="<?= htmlspecialchars((string)($var['csrf_token'] ?? ''), ENT_QUOTES) ?>"></div>
+<noscript>Docker Scheduler wymaga włączonego JavaScript.</noscript>
+<script src="<?= $ds_base ?>/assets/icons.js?v=<?= $ds_v('icons.js') ?>"></script>
+<script src="<?= $ds_base ?>/assets/core.js?v=<?= $ds_v('core.js') ?>"></script>
+<script src="<?= $ds_base ?>/assets/views.js?v=<?= $ds_v('views.js') ?>"></script>
+<script src="<?= $ds_base ?>/assets/editor.js?v=<?= $ds_v('editor.js') ?>"></script>
+<script>
+/* Start z zabezpieczeniem: zamiast pustej strony pokaż, co zrobić. */
+(function () {
+  var hostEl = document.getElementById('ds-host');
+  function fail(msg) {
+    var box = hostEl.shadowRoot || hostEl;
+    var p = document.createElement('p');
+    p.style.cssText = 'margin:12px 0;padding:14px 16px;border:1px solid #c0525e;border-radius:12px;background:#2a1418;color:#ffd9de;font:14px/1.5 sans-serif';
+    p.textContent = 'Docker Scheduler nie mógł się uruchomić (' + msg + '). Odśwież stronę z pominięciem pamięci podręcznej: Ctrl+Shift+R (Windows/Linux) lub Cmd+Shift+R (Mac).';
+    box.replaceChildren ? box.replaceChildren(p) : box.appendChild(p);
+  }
+  try {
+    if (!window.DS || typeof DS.start !== 'function' || !DS.shadow) throw new Error('nie wczytano skryptów wtyczki');
+    Promise.resolve(DS.start()).catch(function (e) { fail(e && e.message ? e.message : String(e)); });
+  } catch (e) { fail(e && e.message ? e.message : String(e)); }
+})();
+</script>
