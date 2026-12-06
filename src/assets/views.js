@@ -283,7 +283,7 @@
       const t0 = [{ type: 'group', id: g.id }];
       return h('div', { class: 'ds-panel ds-stack' },
         h('div', { class: 'ds-row' }, ic('users', 20), h('h3', { class: 'ds-grow' }, g.name),
-          btn(t('Uruchom grupę'), 'play', { cls: 'good sm', onclick: () => DS.runAction(t0, 'start') }), btn(t('Zatrzymaj grupę'), 'square', { cls: 'danger sm', onclick: () => DS.runAction(t0, 'stop') }),
+          btn(t('Uruchom grupę'), 'play', { cls: 'good sm', onclick: () => DS.runAction(t0, 'start', null, { immediate: true }) }), btn(t('Zatrzymaj grupę'), 'square', { cls: 'danger sm', onclick: () => DS.runAction(t0, 'stop') }),
           btn('', 'pencil', { cls: 'icon', title: t('Edytuj grupę'), onclick: () => DS.editGroup(g) }),
           btn('', 'trash-2', { cls: 'icon danger', title: t('Usuń grupę'), onclick: async () => { if (await DS.confirm(t('Usunąć grupę?'), t('Grupa „{n}” zostanie usunięta. Kontenery pozostaną bez zmian.', { n: g.name }), t('Usuń'), true)) { const r = await DS.api('delete_group', { id: g.id }); r.ok ? DS.toast(t('Usunięto')) : DS.toast(r.error, 'err'); DS.refresh(true); } } })),
         h('div', { class: 'ds-chips' }, g.members.length ? g.members.map((m, i) => h('span', { class: 'ds-tag' }, (i + 1) + '. ', ic(m.type === 'stack' ? 'layers' : 'box', 12), m.name)) : t('Pusta grupa')),
