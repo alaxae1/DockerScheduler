@@ -214,14 +214,15 @@
     return true;
   };
 
-  DS.runAction = async (targets, action, busyEls) => {
+  DS.runAction = async (targets, action, busyEls, options) => {
+    const extra = options || {};
     busyEls && busyEls.forEach((e) => e.classList.add('ds-busy'));
     try {
-      let r = await DS.api('act', { targets, action });
+      let r = await DS.api('act', Object.assign({ targets, action }, extra));
       if (r.ok && r.needs_confirm) {
         const ok = await DS.confirm(action === 'stop' ? t('Na pewno zatrzymać?') : t('Na pewno zrestartować?'), r.warnings, DS.ACTION[action].label, true);
         if (!ok) return;
-        r = await DS.api('act', { targets, action, confirm: true });
+        r = await DS.api('act', Object.assign({ targets, action, confirm: true }, extra));
       }
       if (!r.ok) { DS.toast(r.error, 'err'); return; }
       const cnt = (k) => r.results.filter((x) => x.result === k).length;

@@ -3,7 +3,10 @@
 Wszystkie istotne zmiany w projekcie są opisane w tym pliku.
 Format oparty na [Keep a Changelog](https://keepachangelog.com/pl/1.1.0/), wersjonowanie zgodne z [Semantic Versioning](https://semver.org/lang/pl/).
 
-## [Unreleased]
+## [0.3.1] — 2026-12-06
+
+### Dodano
+- Przycisk „Uruchom grupę” uruchamia wszystkie pozycje natychmiast, pomijając skonfigurowane opóźnienie między kontenerami i stosami.
 
 ## [0.3.0] — 2026-12-01
 
@@ -36,6 +39,7 @@ Format oparty na [Keep a Changelog](https://keepachangelog.com/pl/1.1.0/), wersj
 - Diagnostyka pokazywała „aktywny”, bo sprawdzała tylko plik `.cron` na pendrive. Teraz sprawdza, czy wpis jest w systemowym crontabie, pokazuje czas ostatniego ticka i wyświetla czerwony baner, gdy harmonogramy nie mogą się wykonać (lub żółty, gdy zegar przestał tykać).
 - Komunikaty z pustą nazwą akcji („Symulacja: wykonano by „”) — zmienna PHP przed polskim cudzysłowem była błędnie interpretowana.
 
-[Unreleased]: https://github.com/alaxae1/DockerScheduler/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/alaxae1/DockerScheduler/compare/v0.3.1...HEAD
+[0.3.1]: https://github.com/alaxae1/DockerScheduler/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/alaxae1/DockerScheduler/compare/v0.2.2...v0.3.0
 [0.2.2]: https://github.com/alaxae1/DockerScheduler/releases/tag/v0.2.2

@@ -177,9 +177,11 @@ final class Api
         if (!in_array($action, ['start', 'stop', 'restart'], true)) return self::err('Niepoprawna akcja', 422);
         $cfg = Config::load();
         $units = [];
+        $immediate = $action === 'start' && filter_var($in['immediate'] ?? false, FILTER_VALIDATE_BOOLEAN);
         foreach ((array)($in['targets'] ?? []) as $t) {
             $t = is_array($t) ? Config::target($t) : null;
             if ($t === null) return self::err('Niepoprawny cel', 422);
+            if ($immediate && $t['type'] !== 'group') $immediate = false;
             $ex = new Executor($cfg);
             foreach ($ex->resolve($t, $action) as $u) $units[$u['type'] . ':' . $u['name']] = $u;
         }
@@ -193,7 +195,7 @@ final class Api
             foreach ($units as $u) foreach ($ex->dependentWarnings($u) as $w) $warn[] = 'Zależność: ' . $w . ' (zależne kontenery przestaną działać poprawnie)';
             if ($warn) return ['ok' => true, 'needs_confirm' => true, 'warnings' => $warn];
         }
-        foreach ($units as &$u) $u['delay'] = $u['delay'] ?? 0;
+        foreach ($units as &$u) $u['delay'] = $immediate ? 0 : ($u['delay'] ?? 0);
         unset($u);
         $res = $ex->runMany($units, $action, 'manual');
         return ['ok' => true, 'results' => $res, 'dry_run' => !empty($cfg['settings']['dry_run'])];
