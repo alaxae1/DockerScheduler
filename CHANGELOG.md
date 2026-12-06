@@ -3,6 +3,16 @@
 Wszystkie istotne zmiany w projekcie są opisane w tym pliku.
 Format oparty na [Keep a Changelog](https://keepachangelog.com/pl/1.1.0/), wersjonowanie zgodne z [Semantic Versioning](https://semver.org/lang/pl/).
 
+## [0.3.3] — 2026-12-06
+
+### Naprawiono
+- Ręczne „Zatrzymaj”/„Restart” nie były wykonywane dla pozycji oznaczonych jako chronione (ochrona dotyczy tylko harmonogramu). Teraz wymagają potwierdzenia z informacją o ochronie.
+- Brak stanu ładowania podczas długich akcji: spinner, etykiety „Zatrzymywanie…”, blokada podwójnego kliknięcia, odświeżanie w tle nie przerywa akcji.
+- Komunikaty: nazwy pozycji w potwierdzeniu, dłuższe wyświetlanie błędów, weryfikacja stanu po akcji, komunikat przy HTTP 403.
+
+### Testy
+- Rozszerzono `tests/run.php` o regresje dla wszystkich akcji API oraz kontrolę spójności frontendu z API.
+
 ## [0.3.2] — 2026-12-06
 
 ### Naprawiono

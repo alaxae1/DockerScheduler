@@ -84,7 +84,8 @@ final class Executor
             $running = $found['state'] === 'running';
         }
 
-        if (in_array($action, ['stop', 'restart'], true) && $this->isProtected($unit['type'], $unit['name'])) {
+        /* Ochrona dotyczy tylko automatów (harmonogram/start systemu). Ręczne kliknięcie użytkownika jest jawną decyzją — wymaga potwierdzenia w UI. */
+        if ($source !== 'manual' && in_array($action, ['stop', 'restart'], true) && $this->isProtected($unit['type'], $unit['name'])) {
             return $this->finish($res('skipped', 'Chroniony — harmonogram nie może go zatrzymać'), $source, $scheduleId, $t0);
         }
         if ($action === 'start' && $running) return $this->finish($res('skipped', 'Już działa'), $source, $scheduleId, $t0);

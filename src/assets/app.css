@@ -93,6 +93,10 @@
 #ds-root[data-density="compact"] .ds-avatar{width:34px;height:34px;border-radius:10px}
 .dsx .ds-selbox{position:absolute;top:10px;right:10px}.dsx .ds-selbar{position:sticky;top:8px;z-index:5;display:flex;gap:9px;align-items:center;flex-wrap:wrap;margin-bottom:var(--gap)}
 .dsx .ds-busy{opacity:.6;pointer-events:none}
+.dsx .ds-spinner{width:14px;height:14px;border-radius:50%;border:2px solid currentColor;border-right-color:transparent;display:inline-block;animation:dsspin .7s linear infinite}
+.dsx .ds-btn.ds-working:disabled{opacity:1;cursor:progress}
+@keyframes dsspin{to{transform:rotate(360deg)}}
+@media (prefers-reduced-motion:reduce){.dsx .ds-spinner{animation-duration:2s}}
 
 /* tabela */
 .dsx .ds-tablewrap{overflow-x:auto}
