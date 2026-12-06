@@ -202,6 +202,7 @@ final class Api
         $ex = new Executor($cfg);
         if (in_array($action, ['stop', 'restart'], true) && !filter_var($in['confirm'] ?? false, FILTER_VALIDATE_BOOLEAN)) {
             $warn = [];
+            foreach ($units as $u) if ($ex->isProtected($u['type'], $u['name'])) $warn[] = $u['name'] . ' jest oznaczony jako chroniony przed harmonogramem — ręczna akcja go jednak wykona.';
             if (count($units) > 1) $warn[] = 'Zatrzymasz lub zrestartujesz ' . count($units) . ' pozycji naraz.';
             foreach ($units as $u) foreach ($ex->dependentWarnings($u) as $w) $warn[] = 'Zależność: ' . $w . ' (zależne kontenery przestaną działać poprawnie)';
             if ($warn) return ['ok' => true, 'needs_confirm' => true, 'warnings' => $warn];

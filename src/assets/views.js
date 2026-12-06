@@ -163,7 +163,7 @@
     const key = it.type + ':' + it.name, next = nextFor(it), prot = DS.isProtected(it.type, it.name);
     const [stl, stc] = DS.STATE[it.state] || DS.STATE.other;
     const on = it.state === 'running' || it.state === 'partial';
-    const target = [{ type: it.type, name: it.name }];
+    const target = [{ type: it.type, name: it.name }], bv = DS.busy.get(key);
     const el = h('div', { class: 'ds-panel ds-card' + (S.sel.has(key) ? ' sel' : '') },
       h('label', { class: 'ds-selbox', title: t('Zaznacz, aby działać na wielu naraz') }, h('input', { type: 'checkbox', class: 'ds-sel', checked: S.sel.has(key), 'aria-label': t('Zaznacz {n}', { n: it.title }),
         onchange: (e) => { e.target.checked ? S.sel.add(key) : S.sel.delete(key); el.classList.toggle('sel', e.target.checked); DS.redrawDash && DS.redrawDash(); } })),
@@ -176,9 +176,9 @@
         ? h('div', { class: 'ds-next c-' + next.ev.action, title: DS.fmtRel(next.ev.ts) }, ic('clock', 14), h('span', null, DS.fmtTs(next.ev.ts) + ' · ', h('b', null, t(DS.ACTION[next.ev.action].short)), next.via ? ' (' + next.via + ')' : ''))
         : h('div', { class: 'ds-next' }, ic('clock', 14), t('brak zaplanowanych zdarzeń')),
       h('div', { class: 'ds-card-actions' },
-        btn(t('Uruchom'), 'play', { cls: 'sm good keep', title: t('Uruchom teraz'), disabled: it.state === 'running', onclick: () => DS.runAction(target, 'start', [el]) }),
-        btn(t('Zatrzymaj'), 'square', { cls: 'sm danger keep', title: t('Zatrzymaj teraz'), disabled: !on, onclick: () => DS.runAction(target, 'stop', [el]) }),
-        btn(t('Restart'), 'rotate-cw', { cls: 'sm info keep', title: t('Restart teraz'), onclick: () => DS.runAction(target, 'restart', [el]) }),
+        btn(bv === 'start' ? t('Uruchamianie…') : t('Uruchom'), 'play', { cls: 'sm good keep', title: t('Uruchom teraz'), busy: bv === 'start', disabled: !!bv || it.state === 'running', onclick: () => DS.runAction(target, 'start') }),
+        btn(bv === 'stop' ? t('Zatrzymywanie…') : t('Zatrzymaj'), 'square', { cls: 'sm danger keep', title: t('Zatrzymaj teraz'), busy: bv === 'stop', disabled: !!bv || !on, onclick: () => DS.runAction(target, 'stop') }),
+        btn(bv === 'restart' ? t('Restartowanie…') : t('Restart'), 'rotate-cw', { cls: 'sm info keep', title: t('Restart teraz'), busy: bv === 'restart', disabled: !!bv, onclick: () => DS.runAction(target, 'restart') }),
         h('span', { class: 'ds-grow' }),
         btn('', 'shield-check', { cls: 'icon sm ' + (prot ? 'good' : ''), title: prot ? t('Chroniony — kliknij, aby zdjąć ochronę') : t('Chroń przed zatrzymaniem przez harmonogram'), onclick: () => toggleProtect(it) }),
         btn('', 'calendar-days', { cls: 'icon sm acc', title: t('Dodaj harmonogram dla tej pozycji'), onclick: () => DS.editSchedule({ target: { type: it.type, name: it.name } }) })));
@@ -289,10 +289,10 @@
   function groups() {
     const d = DS.data;
     const gl = d.groups.map((g) => {
-      const t0 = [{ type: 'group', id: g.id }];
+      const t0 = [{ type: 'group', id: g.id }], bv = DS.busy.get('group:' + g.id);
       return h('div', { class: 'ds-panel ds-stack' },
         h('div', { class: 'ds-row' }, ic('users', 20), h('h3', { class: 'ds-grow' }, g.name),
-          btn(t('Uruchom grupę'), 'play', { cls: 'good sm', onclick: () => DS.runAction(t0, 'start', null, { immediate: true }) }), btn(t('Zatrzymaj grupę'), 'square', { cls: 'danger sm', onclick: () => DS.runAction(t0, 'stop') }),
+          btn(bv === 'start' ? t('Uruchamianie…') : t('Uruchom grupę'), 'play', { cls: 'good sm', busy: bv === 'start', disabled: !!bv, onclick: () => DS.runAction(t0, 'start', null, { immediate: true }) }), btn(bv === 'stop' ? t('Zatrzymywanie…') : t('Zatrzymaj grupę'), 'square', { cls: 'danger sm', busy: bv === 'stop', disabled: !!bv, onclick: () => DS.runAction(t0, 'stop') }),
           btn('', 'pencil', { cls: 'icon', title: t('Edytuj grupę'), onclick: () => DS.editGroup(g) }),
           btn('', 'trash-2', { cls: 'icon danger', title: t('Usuń grupę'), onclick: async () => { if (await DS.confirm(t('Usunąć grupę?'), t('Grupa „{n}” zostanie usunięta. Kontenery pozostaną bez zmian.', { n: g.name }), t('Usuń'), true)) { const r = await DS.api('delete_group', { id: g.id }); r.ok ? DS.toast(t('Usunięto')) : DS.toast(r.error, 'err'); DS.refresh(true); } } })),
         h('div', { class: 'ds-chips' }, g.members.length ? g.members.map((m, i) => h('span', { class: 'ds-tag' }, (i + 1) + '. ', ic(m.type === 'stack' ? 'layers' : 'box', 12), m.name)) : t('Pusta grupa')),
@@ -395,7 +395,7 @@
     DS.root.replaceChildren(h('div', { class: 'ds-empty' }, t('Ładowanie…')));
     await DS.refresh();
     setInterval(() => {
-      const busy = DS.modalOpen || document.hidden || (DS.shadow.activeElement && /INPUT|SELECT|TEXTAREA/.test(DS.shadow.activeElement.tagName));
+      const busy = DS.busy.size > 0 || DS.modalOpen || document.hidden || (DS.shadow.activeElement && /INPUT|SELECT|TEXTAREA/.test(DS.shadow.activeElement.tagName));
       if (!busy && (S.tab === 'dash' || S.tab === 'sched')) DS.refresh(true);
     }, 20000);
   };

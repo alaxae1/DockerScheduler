@@ -63,8 +63,8 @@
   const ic = DS.ic;
 
   DS.btn = (label, icon, opts = {}) =>
-    h('button', { type: 'button', class: 'ds-btn ' + (opts.cls || ''), title: opts.title || label, 'aria-label': opts.title || label, onclick: opts.onclick, disabled: opts.disabled },
-      icon ? ic(icon, opts.size || 16) : null, label ? h('span', { class: 'lbl' }, label) : null);
+    h('button', { type: 'button', class: 'ds-btn ' + (opts.cls || '') + (opts.busy ? ' ds-working' : ''), title: opts.title || label, 'aria-label': opts.title || label, onclick: opts.onclick, disabled: opts.disabled, 'aria-busy': opts.busy ? 'true' : null },
+      opts.busy ? h('span', { class: 'ds-spinner', 'aria-hidden': 'true' }) : icon ? ic(icon, opts.size || 16) : null, label ? h('span', { class: 'lbl' }, label) : null);
 
   DS.sw = (on, onchange, label) =>
     h('button', { type: 'button', class: 'ds-switch', role: 'switch', 'aria-checked': String(!!on), 'aria-label': label || '', title: label || '',
@@ -101,13 +101,14 @@
     try {
       res = await fetch(host.dataset.api, {
         method: 'POST', credentials: 'same-origin',
-        headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': host.dataset.csrf || '' },
+        headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': host.dataset.csrf || window.csrf_token || '' },
         body: JSON.stringify(Object.assign({}, data, { action })), /* „action” (nazwa wywołania API) nie może zostać nadpisane polami danych */
       });
     } catch (e) { return { ok: false, error: t('Brak połączenia z serwerem') }; }
     let j; try { j = await res.json(); } catch (e) { j = null; }
     if (!j) return { ok: false, error: t('Nieoczekiwana odpowiedź serwera (HTTP {code}). Odśwież stronę — sesja mogła wygasnąć.', { code: res.status }) };
-    if (j.error && /csrf_token/.test(j.error)) j.error = t('Sesja wygasła — odśwież stronę.');
+    if ((j.error && /csrf_token/.test(j.error)) || res.status === 403) j.error = t('Sesja wygasła — odśwież stronę.');
+    if (j.ok === false && !j.error) j.error = t('Błąd serwera (HTTP {code})', { code: res.status });
     return j;
   };
 
@@ -158,6 +159,8 @@
   /* ---------- toasty i modale ---------- */
   let toasts;
   DS.toast = (msg, kind = 'ok', ms = 5000) => {
+    if (kind === 'err' && ms === 5000) ms = 12000;
+    if (!msg) msg = kind === 'err' ? t('Nieznany błąd') : '';
     if (!toasts) { toasts = h('div', { class: 'ds-toasts', role: 'status', 'aria-live': 'polite' }); DS.layer().appendChild(toasts); }
     const el = h('div', { class: 'ds-toast ' + kind }, msg);
     toasts.appendChild(el);
@@ -214,9 +217,18 @@
     return true;
   };
 
+  /* Pozycje, na których trwa akcja (klucz → czasownik). Przeżywa przerysowanie widoku i blokuje odświeżanie w tle oraz podwójne kliknięcia. */
+  DS.busy = new Map();
+  DS.keyOf = (tg) => (tg.type === 'group' ? 'group:' + tg.id : tg.type + ':' + tg.name);
+  const DONE = { start: 'Uruchomiono', stop: 'Zatrzymano', restart: 'Zrestartowano' };
+  const WANT = { start: ['running'], stop: ['stopped', 'down', 'created'], restart: ['running', 'restarting'] };
+
   DS.runAction = async (targets, action, busyEls, options) => {
     const extra = options || {};
-    busyEls && busyEls.forEach((e) => e.classList.add('ds-busy'));
+    const keys = targets.map(DS.keyOf);
+    if (keys.some((k) => DS.busy.has(k))) { DS.toast(t('Ta pozycja jest właśnie przetwarzana — poczekaj na zakończenie.'), 'warn'); return; }
+    keys.forEach((k) => DS.busy.set(k, action));
+    DS.render && DS.render();
     try {
       let r = await DS.api('act', Object.assign({ targets, op: action }, extra));
       if (r.ok && r.needs_confirm) {
@@ -225,13 +237,28 @@
         r = await DS.api('act', Object.assign({ targets, op: action, confirm: true }, extra));
       }
       if (!r.ok) { DS.toast(r.error, 'err'); return; }
-      const cnt = (k) => r.results.filter((x) => x.result === k).length;
+      const res = r.results || [];
+      const names = (k) => res.filter((x) => x.result === k).map((x) => x.target);
+      const cnt = (k) => res.filter((x) => x.result === k).length;
       const msg = [];
-      if (cnt('ok')) msg.push(t('{n} wykonano', { n: cnt('ok') }));
+      if (cnt('ok')) msg.push(t(DONE[action]) + ': ' + names('ok').join(', '));
       if (cnt('dry-run')) msg.push(t('{n} symulacja (nic nie zmieniono)', { n: cnt('dry-run') }));
-      if (cnt('skipped')) msg.push(t('{n} pominięto: {why}', { n: cnt('skipped'), why: r.results.filter((x) => x.result === 'skipped').map((x) => x.target + ' — ' + x.message).join('; ') }));
-      if (cnt('error')) msg.push(t('{n} błąd: {why}', { n: cnt('error'), why: r.results.filter((x) => x.result === 'error').map((x) => x.target + ' — ' + x.message).join('; ') }));
-      DS.toast(msg.join(' · '), cnt('error') ? 'err' : cnt('skipped') ? 'warn' : 'ok', 8000);
-    } finally { busyEls && busyEls.forEach((e) => e.classList.remove('ds-busy')); await DS.refresh(true); }
+      if (cnt('skipped')) msg.push(t('{n} pominięto: {why}', { n: cnt('skipped'), why: res.filter((x) => x.result === 'skipped').map((x) => x.target + ' — ' + x.message).join('; ') }));
+      if (cnt('error')) msg.push(t('{n} błąd: {why}', { n: cnt('error'), why: res.filter((x) => x.result === 'error').map((x) => x.target + ' — ' + x.message).join('; ') }));
+      if (!res.length) msg.push(t('Serwer nie wykonał żadnej akcji.'));
+      DS.toast(msg.join(' · '), cnt('error') || !res.length ? 'err' : cnt('skipped') ? 'warn' : 'ok', 8000);
+      DS.pendingCheck = { action, okTargets: res.filter((x) => x.result === 'ok').map((x) => x.target) };
+    } catch (e) {
+      DS.toast(t('Nieoczekiwany błąd: {m}', { m: e && e.message ? e.message : String(e) }), 'err');
+    } finally {
+      keys.forEach((k) => DS.busy.delete(k));
+      await DS.refresh(true);
+      /* Weryfikacja: Docker zgłosił sukces — sprawdź, czy stan faktycznie się zmienił. */
+      const pc = DS.pendingCheck; DS.pendingCheck = null;
+      if (pc && DS.data && WANT[pc.action]) {
+        const bad = (DS.data.containers || []).filter((c) => pc.okTargets.includes(c.name) && !WANT[pc.action].includes(c.state)).map((c) => c.name + ' (' + c.state + ')');
+        if (bad.length) DS.toast(t('Docker zgłosił sukces, ale stan się nie zmienił: {n}. Sprawdź logi kontenera lub politykę restartu.', { n: bad.join(', ') }), 'warn', 12000);
+      }
+    }
   };
 })();

@@ -3,21 +3,27 @@
 declare(strict_types=1);
 
 $tmp = sys_get_temp_dir() . '/ds-test-' . getmypid();
-mkdir($tmp . '/flash', 0777, true); mkdir($tmp . '/ram', 0777, true);
+mkdir($tmp . '/flash', 0777, true); mkdir($tmp . '/ram', 0777, true); mkdir($tmp . '/state', 0777, true);
 $fakeDocker = $tmp . '/docker';
 file_put_contents($fakeDocker, <<<'SH'
 #!/bin/bash
+# stateful fake docker: stan kontenera w $DS_TEST_STATE/<nazwa> (domyślnie "exited" dla web, "running" dla db i app)
 echo "$@" >> "$DS_TEST_LOG"
-if [ "$1" = ps ]; then
-  echo '{"ID":"abc","Names":"web","Image":"nginx","State":"exited","Status":"Exited","Labels":""}'
-fi
+st() { f="$DS_TEST_STATE/$1"; if [ -f "$f" ]; then cat "$f"; else [ "$1" = web ] && echo exited || echo running; fi; }
+case "$1" in
+  ps) for n in web db app; do s=$(st $n); echo "{\"ID\":\"id$n\",\"Names\":\"$n\",\"Image\":\"img\",\"State\":\"$s\",\"Status\":\"$s\",\"Labels\":\"\"}"; done;;
+  inspect) echo '[{"Id":"idweb","Name":"/web","HostConfig":{"NetworkMode":"bridge"},"Config":{"Labels":{}}},{"Id":"iddb","Name":"/db","HostConfig":{"NetworkMode":"bridge"},"Config":{"Labels":{}}},{"Id":"idapp","Name":"/app","HostConfig":{"NetworkMode":"container:idweb"},"Config":{"Labels":{}}}]';;
+  stop) n="${@: -1}"; echo exited > "$DS_TEST_STATE/$n";;
+  start|restart) n="${@: -1}"; echo running > "$DS_TEST_STATE/$n";;
+  compose) echo "[]";;
+esac
 exit 0
 SH);
 $fakeCron = $tmp . '/update_cron';
 file_put_contents($fakeCron, "#/bin/bash\n[ -f \"\$DS_TEST_CRON_OK\" ] || exit 3\ncat \"\$DS_FLASH_DIR\"/*.cron > \"\$DS_CRONTAB\"\n"); // bez „!” — jak w Unraid
 chmod($fakeDocker, 0755);
 $env = ['DS_FLASH_DIR' => $tmp . '/flash', 'DS_RAM_DIR' => $tmp . '/ram', 'DS_DOCKER_BIN' => $fakeDocker, 'DS_UPDATE_CRON' => $fakeCron,
-        'DS_CRONTAB' => $tmp . '/crontab', 'DS_TZ' => 'UTC', 'DS_TEST_LOG' => $tmp . '/docker.log', 'DS_TEST_CRON_OK' => $tmp . '/cron-ok'];
+        'DS_CRONTAB' => $tmp . '/crontab', 'DS_TZ' => 'UTC', 'DS_TEST_LOG' => $tmp . '/docker.log', 'DS_TEST_CRON_OK' => $tmp . '/cron-ok', 'DS_TEST_STATE' => $tmp . '/state'];
 foreach ($env as $k => $v) putenv("$k=$v");
 file_put_contents($env['DS_CRONTAB'], "# root\n");
 
@@ -67,6 +73,118 @@ check('brak aktywnych harmonogramów → cron niepotrzebny', Cron::desired($cfg)
 $core = (string)file_get_contents(__DIR__ . '/../src/assets/core.js');
 check('core.js: action ustawiane po danymi', str_contains($core, 'Object.assign({}, data, { action })'));
 check('core.js: czasownik w polu op', substr_count($core, 'op: action') === 2);
+
+
+/* 5. Zatrzymaj / Restart — pełny przepływ, w tym potwierdzenie zależności i ochrona */
+$stopDb = ['targets' => [['type' => 'container', 'name' => 'db']], 'op' => 'stop'];
+$r = Api::handle('act', $stopDb);
+check('Zatrzymaj: działający kontener bez zależnych → wykonano', ($r['results'][0]['result'] ?? '') === 'ok', json_encode($r));
+check('Zatrzymaj: wywołano docker stop -t 30 db', str_contains((string)file_get_contents($env['DS_TEST_LOG']), 'stop -t 30 db'));
+check('Zatrzymaj: stan kontenera faktycznie się zmienił', trim((string)@file_get_contents($tmp . '/state/db')) === 'exited');
+$r = Api::handle('act', $stopDb);
+check('Zatrzymaj: już zatrzymany → pominięto z komunikatem', ($r['results'][0]['result'] ?? '') === 'skipped' && ($r['results'][0]['message'] ?? '') !== '', json_encode($r));
+$stopWeb = ['targets' => [['type' => 'container', 'name' => 'web']], 'op' => 'stop'];
+file_put_contents($tmp . '/state/web', "running\n");
+$r = Api::handle('act', $stopWeb);
+check('Zatrzymaj: zależny kontener (app ← web) → prośba o potwierdzenie', ($r['needs_confirm'] ?? false) === true && !empty($r['warnings']), json_encode($r));
+check('Zatrzymaj: bez potwierdzenia nic nie zatrzymano', trim((string)file_get_contents($tmp . '/state/web')) === 'running');
+$r = Api::handle('act', $stopWeb + ['confirm' => true]);
+check('Zatrzymaj: z potwierdzeniem → wykonano', ($r['results'][0]['result'] ?? '') === 'ok' && trim((string)file_get_contents($tmp . '/state/web')) === 'exited', json_encode($r));
+$r = Api::handle('act', ['targets' => [['type' => 'container', 'name' => 'db']], 'op' => 'restart', 'confirm' => true]);
+check('Restart: wykonano, kontener działa', ($r['results'][0]['result'] ?? '') === 'ok' && trim((string)file_get_contents($tmp . '/state/db')) === 'running', json_encode($r));
+$r = Api::handle('act', ['targets' => [['type' => 'container', 'name' => 'nie-ma']], 'op' => 'stop']);
+check('Zatrzymaj: nieistniejący kontener → błąd widoczny dla UI', ($r['results'][0]['result'] ?? '') === 'error' && !empty($r['results'][0]['message']), json_encode($r));
+$r = Api::handle('act', ['targets' => [['type' => 'container', 'name' => '../x; rm']], 'op' => 'stop']);
+check('Niepoprawna nazwa kontenera jest odrzucana', ($r['ok'] ?? true) === false);
+$r = Api::handle('act', ['targets' => [], 'op' => 'stop']);
+check('Pusta lista celów → błąd', ($r['ok'] ?? true) === false);
+
+/* Ochrona dotyczy harmonogramu, nie ręcznego kliknięcia (regresja: Zatrzymaj „nie działało” dla chronionych) */
+Api::handle('save_protected', ['protected' => [['type' => 'container', 'name' => 'db']]]);
+$r = Api::handle('act', $stopDb);
+check('Chroniony kontener: ręczne Zatrzymaj prosi o potwierdzenie z informacją', ($r['needs_confirm'] ?? false) === true && str_contains(implode(' ', $r['warnings'] ?? []), 'chroniony'), json_encode($r));
+$r = Api::handle('act', $stopDb + ['confirm' => true]);
+check('Chroniony kontener: ręczne Zatrzymaj z potwierdzeniem działa', ($r['results'][0]['result'] ?? '') === 'ok' && trim((string)file_get_contents($tmp . '/state/db')) === 'exited', json_encode($r));
+file_put_contents($tmp . '/state/db', "running\n");
+$ex = new DS\Executor(Config::load());
+$u = $ex->runUnit(['type' => 'container', 'name' => 'db'], 'stop', 'schedule');
+check('Chroniony kontener: harmonogram nadal go nie zatrzyma', $u['result'] === 'skipped' && trim((string)file_get_contents($tmp . '/state/db')) === 'running', json_encode($u));
+Api::handle('save_protected', ['protected' => []]);
+
+/* 6. Grupy: zatrzymanie w odwrotnej kolejności, usuwanie, blokada usuwania używanej grupy */
+file_put_contents($tmp . '/state/web', "exited\n"); file_put_contents($tmp . '/state/db', "running\n"); file_put_contents($tmp . '/state/app', "running\n");
+$g2 = Api::handle('save_group', ['group' => ['name' => 'Stos', 'members' => [['type' => 'container', 'name' => 'db'], ['type' => 'container', 'name' => 'app']], 'delay' => 0]]);
+file_put_contents($env['DS_TEST_LOG'], '');
+$r = Api::handle('act', ['targets' => [['type' => 'group', 'id' => $g2['id']]], 'op' => 'stop', 'confirm' => true]);
+$log = (string)file_get_contents($env['DS_TEST_LOG']);
+check('Zatrzymaj grupę: obie pozycje, odwrotna kolejność', count($r['results'] ?? []) === 2 && strpos($log, 'stop -t 30 app') < strpos($log, 'stop -t 30 db') && str_contains($log, 'stop -t 30 app'), json_encode($r) . $log);
+$r = Api::handle('act', ['targets' => [['type' => 'group', 'id' => 'deadbeef']], 'op' => 'stop', 'confirm' => true]);
+check('Grupa nieistniejąca → błąd', ($r['ok'] ?? true) === false);
+$r = Api::handle('save_schedule', ['schedule' => ['target' => ['type' => 'group', 'id' => $g2['id']], 'action' => 'stop', 'enabled' => true, 'days' => [1], 'time' => '23:00']]);
+$sid = $r['id'] ?? '';
+$r = Api::handle('delete_group', ['id' => $g2['id']]);
+check('Usuń grupę używaną przez harmonogram → odmowa z komunikatem', ($r['ok'] ?? true) === false && !empty($r['error']), json_encode($r));
+$r = Api::handle('delete_schedule', ['id' => $sid]);
+check('Usuń harmonogram', ($r['ok'] ?? false) === true && !array_filter(Config::load()['schedules'], fn($x) => $x['id'] === $sid));
+$r = Api::handle('delete_group', ['id' => $g2['id']]);
+check('Usuń grupę', ($r['ok'] ?? false) === true && !array_filter(Config::load()['groups'], fn($x) => $x['id'] === $g2['id']));
+
+/* 7. Pozostałe przyciski: przełącznik harmonogramu, ustawienia, ochrona, symulacja, podgląd, kalendarz, historia, eksport/import */
+$mk = Api::handle('save_schedule', ['schedule' => ['target' => ['type' => 'container', 'name' => 'db'], 'action' => 'stop', 'enabled' => true, 'days' => [1,2,3,4,5], 'time' => '23:00']]);
+$id = $mk['id'] ?? '';
+$mine = fn() => array_values(array_filter(Config::load()['schedules'], fn($x) => $x['id'] === $id))[0];
+$nSched = count(Config::load()['schedules']);
+$r = Api::handle('toggle_schedule', ['id' => $id, 'enabled' => false]);
+check('Przełącznik harmonogramu: wyłącz', ($r['ok'] ?? false) && $mine()['enabled'] === false);
+$r = Api::handle('toggle_schedule', ['id' => $id, 'enabled' => true]);
+check('Przełącznik harmonogramu: włącz', ($r['ok'] ?? false) && $mine()['enabled'] === true);
+$r = Api::handle('save_settings', ['settings' => ['dry_run' => true, 'stop_timeout' => 45]]);
+check('Ustawienia: zapis', ($r['ok'] ?? false) && Config::load()['settings']['dry_run'] === true && Config::load()['settings']['stop_timeout'] === 45, json_encode($r));
+file_put_contents($tmp . '/state/app', "running\n");
+$r = Api::handle('act', ['targets' => [['type' => 'container', 'name' => 'app']], 'op' => 'stop', 'confirm' => true]);
+check('Tryb symulacji: ręczne Zatrzymaj niczego nie zmienia', ($r['results'][0]['result'] ?? '') === 'dry-run' && trim((string)file_get_contents($tmp . '/state/app')) === 'running', json_encode($r));
+Api::handle('save_settings', ['settings' => ['dry_run' => false, 'stop_timeout' => 30]]);
+$r = Api::handle('save_settings', ['settings' => ['stop_timeout' => 'abc']]);
+check('Ustawienia: niepoprawna wartość jest odrzucona lub poprawiona', ($r['ok'] ?? false) === false || is_int(Config::load()['settings']['stop_timeout']));
+$r = Api::handle('simulate_schedule', ['schedule' => $mine()]);
+check('Symulacja harmonogramu', ($r['ok'] ?? false) === true && isset($r['results']['stop']), json_encode($r));
+$r = Api::handle('preview', ['schedule' => $mine(), 'days' => 7]);
+check('Podgląd kreatora', ($r['ok'] ?? false) && ($r['valid'] ?? false) && count($r['occurrences']) > 0, json_encode($r));
+$r = Api::handle('calendar', []);
+check('Kalendarz', ($r['ok'] ?? false) === true && count($r['occurrences']) > 0);
+$r = Api::handle('history', []);
+check('Historia zawiera wpisy akcji', ($r['ok'] ?? false) && count($r['entries']) > 0);
+$r = Api::handle('export', []);
+check('Eksport', ($r['ok'] ?? false) && isset($r['config']['schedules']));
+$cfgOut = $r['config'];
+$r = Api::handle('import', ['config' => $cfgOut, 'mode' => 'merge']);
+check('Import (merge)', ($r['ok'] ?? false) === true && count(Config::load()['schedules']) === $nSched * 2, json_encode($r));
+$r = Api::handle('import', ['config' => $cfgOut, 'mode' => 'replace']);
+check('Import (replace)', ($r['ok'] ?? false) === true && count(Config::load()['schedules']) === $nSched, json_encode($r));
+$r = Api::handle('register_cron', []);
+check('Przycisk „Zarejestruj zegar teraz”', ($r['ok'] ?? false) === true && Cron::registered(), json_encode($r));
+$r = Api::handle('clear_history', []);
+check('Wyczyść historię', ($r['ok'] ?? false) && Api::handle('history', [])['entries'] === []);
+$r = Api::handle('delete_schedule', ['id' => 'zzzz']);
+check('Niepoprawne ID → błąd walidacji', ($r['ok'] ?? true) === false);
+
+/* 8. Frontend: spójność z API (każde DS.api('x') istnieje w ACTIONS, brak pola „action” w danych, stan ładowania) */
+$apiSrc = (string)file_get_contents(__DIR__ . '/../src/include/Api.php');
+preg_match("/ACTIONS = \[(.*?)\];/s", $apiSrc, $m);
+preg_match_all("/'([a-z_]+)'/", $m[1], $mm);
+$known = $mm[1];
+$bad = [];
+foreach (glob(__DIR__ . '/../src/assets/*.js') as $f) {
+    $js = (string)file_get_contents($f);
+    preg_match_all("/DS\.api\('([a-z_]+)'/", $js, $calls);
+    foreach ($calls[1] as $c) if (!in_array($c, $known, true)) $bad[] = basename($f) . ':' . $c;
+    if (preg_match("/DS\.api\('[a-z_]+',\s*\{[^}]*\baction\s*:/", $js)) $bad[] = basename($f) . ': pole action w danych';
+}
+check('Wszystkie wywołania DS.api trafiają w istniejące akcje', !$bad, implode(', ', $bad));
+$views = (string)file_get_contents(__DIR__ . '/../src/assets/views.js');
+check('Karta: przyciski blokowane i ze spinnerem podczas akcji', str_contains($views, "busy: bv === 'stop'") && str_contains($views, 'DS.busy.get(key)'));
+check('Odświeżanie w tle nie przerywa trwającej akcji', str_contains($views, 'DS.busy.size > 0'));
+check('core.js: podwójne kliknięcie jest blokowane', str_contains($core, 'DS.busy.has(k)'));
 
 exec('rm -rf ' . escapeshellarg($tmp));
 echo $fail ? "\n$fail testów nie przeszło\n" : "\nWszystkie testy przeszły\n";
