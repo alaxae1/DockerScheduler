@@ -17,7 +17,7 @@ Wtyczka Unraid do planowania uruchamiania, zatrzymywania i restartowania kontene
 - **Historia** wykonanych akcji, powiadomienia Unraid o sukcesie i błędach.
 - Opcjonalne uzgodnienie stanu okien po starcie Dockera (np. po restarcie serwera w środku okna).
 - **Eksport i import** konfiguracji.
-- Diagnostyka: sprawdza, czy wpis crona jest w systemowym crontabie i kiedy był ostatni tick.
+- Diagnostyka: sprawdza, czy wpis crona jest w systemowym crontabie i kiedy był ostatni tick. Gdy cron nie jest zarejestrowany, panel rejestruje go sam (a przycisk „Zarejestruj zegar teraz” pokazuje powód, jeśli się nie uda).
 - Interfejs w stylu Dark Frosted Glass: motywy **Grafit** (domyślny), Szron, Obsydian i Zmierzch, 6 kolorów akcentu, gęstość komfortowa lub kompaktowa. Każda akcja ma stały kolor: zielony uruchamia, czerwony zatrzymuje, niebieski restartuje, morski oznacza okno pracy, bursztynowy okno wyłączenia, a fioletowy symulację.
 
 Wtyczka nie działa w tle jako usługa. Jeden wpis crona co minutę uruchamia `ds-tick`, który wykonuje zdarzenia przypadające od poprzedniego ticka. Wpis istnieje tylko wtedy, gdy wtyczka jest włączona i ma aktywne harmonogramy.
