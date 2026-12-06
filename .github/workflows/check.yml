@@ -30,3 +30,6 @@ jobs:
 
       - name: Zgodność .plg ze źródłami w src/
         run: ./build.sh --check
+
+      - name: Testy (php tests/run.php)
+        run: php tests/run.php

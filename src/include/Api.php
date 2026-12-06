@@ -6,7 +6,7 @@ namespace DS;
 final class Api
 {
     private const ACTIONS = ['state', 'save_schedule', 'delete_schedule', 'toggle_schedule', 'simulate_schedule', 'save_group', 'delete_group',
-        'save_settings', 'save_protected', 'act', 'preview', 'calendar', 'history', 'clear_history', 'export', 'import'];
+        'save_settings', 'save_protected', 'act', 'register_cron', 'preview', 'calendar', 'history', 'clear_history', 'export', 'import'];
 
     /** @return array<string,mixed> */
     public static function handle(string $action, array $in): array
@@ -44,6 +44,7 @@ final class Api
     private static function doState(array $in): array
     {
         $cfg = Config::load();
+        $cron = Cron::ensure($cfg); // samonaprawa: jeśli cron nie jest zarejestrowany, spróbuj go zarejestrować (co najwyżej raz na minutę)
         $tz = Util::tz();
         $now = Util::now();
         $cont = Docker::containers();
@@ -61,12 +62,21 @@ final class Api
             'docker_ok' => $cont['ok'], 'docker_error' => $cont['error'],
             'compose_manager' => Compose::managerRoot() !== null,
             'cron_file' => Cron::installed(),
-            'cron_active' => Cron::installed() && Cron::registered(),
+            'cron_active' => $cron['active'],
+            'cron_error' => $cron['error'],
             'last_tick' => Cron::lastTick(),
             'settings' => $cfg['settings'], 'protected' => $cfg['protected'], 'groups' => $cfg['groups'],
             'schedules' => $sched,
             'containers' => $cont['list'], 'stacks' => $stacks['list'],
         ];
+    }
+
+    /** Ręczna rejestracja crona (przycisk w panelu) — zwraca diagnostykę, gdy się nie uda. */
+    private static function doRegistercron(array $in): array
+    {
+        $cfg = Config::load();
+        $r = Cron::register($cfg);
+        return ['ok' => $r['active'], 'active' => $r['active'], 'error' => $r['error'], 'code' => $r['active'] ? 200 : 500];
     }
 
     private static function doSaveschedule(array $in): array
@@ -173,7 +183,8 @@ final class Api
     /** Akcja natychmiastowa. Przy stop/restart wielu pozycji lub zależnościach wymaga potwierdzenia. */
     private static function doAct(array $in): array
     {
-        $action = (string)($in['action'] ?? '');
+        // „action” to nazwa wywołania API („act”) — czasownik (start/stop/restart) przychodzi w polu „op”.
+        $action = (string)($in['op'] ?? '');
         if (!in_array($action, ['start', 'stop', 'restart'], true)) return self::err('Niepoprawna akcja', 422);
         $cfg = Config::load();
         $units = [];

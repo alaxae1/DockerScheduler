@@ -33,12 +33,21 @@
     return chip('ok', t('Zegar aktywny · {a} temu', { a: ago < 60 ? ago + ' s' : Math.round(ago / 60) + ' min' }));
   }
 
+  async function registerCron() {
+    const r = await DS.api('register_cron');
+    DS.toast(r.ok ? t('Zegar zarejestrowany.') : (r.error || t('Nie udało się zarejestrować zegara')), r.ok ? 'ok' : 'err', 10000);
+    await DS.refresh(true);
+  }
+
   function banners() {
     const d = DS.data, out = [];
     if (!d.docker_ok) out.push(h('div', { class: 'ds-banner err' }, ic('triangle-alert'), h('div', null, h('b', null, t('Nie mogę połączyć się z Dockerem. ')), d.docker_error, ' ', t('Czy usługa Docker jest włączona (Ustawienia → Docker)?'))));
     if (d.settings.dry_run) out.push(h('div', { class: 'ds-banner info' }, ic('flask-conical'), h('div', null, h('b', null, t('Tryb symulacji jest włączony. ')), t('Nic nie jest uruchamiane ani zatrzymywane — w historii zobaczysz tylko, co by się wykonało. Wyłączysz go w Ustawieniach.'))));
     if (!d.settings.enabled) out.push(h('div', { class: 'ds-banner warn' }, ic('power'), h('div', null, h('b', null, t('Wtyczka jest wyłączona. ')), t('Harmonogramy nie będą się wykonywać, ale ręczne przyciski nadal działają.'))));
-    else if (d.schedules.some((s) => s.enabled) && !d.cron_active) out.push(h('div', { class: 'ds-banner err' }, ic('triangle-alert'), h('div', null, h('b', null, t('Harmonogramy się nie wykonują: zegar (cron) nie jest zarejestrowany w systemie. ')), t('Zapisz dowolny harmonogram (lub wyłącz i włącz przełącznik), aby go zarejestrować. Jeśli to nie pomaga, zainstaluj wtyczkę ponownie.'))));
+    else if (d.schedules.some((s) => s.enabled) && !d.cron_active) out.push(h('div', { class: 'ds-banner err' }, ic('triangle-alert'), h('div', null, h('b', null, t('Harmonogramy się nie wykonują: zegar (cron) nie jest zarejestrowany w systemie. ')),
+      t('Panel próbuje go zarejestrować sam przy każdym odświeżeniu. Możesz też zrobić to teraz przyciskiem poniżej.'),
+      d.cron_error ? h('div', { class: 'ds-rule', style: 'margin-top:6px;word-break:break-word' }, t('Powód: {e}', { e: d.cron_error })) : null,
+      h('div', { style: 'margin-top:8px' }, DS.btn(t('Zarejestruj zegar teraz'), 'refresh-cw', { cls: 'sm', onclick: registerCron })))));
     else if (d.schedules.some((s) => s.enabled) && d.last_tick && d.now - d.last_tick > 180) out.push(h('div', { class: 'ds-banner warn' }, ic('triangle-alert'), h('div', null, h('b', null, t('Zegar harmonogramu nie tyka. ')), t('Ostatni tick: {t}. Harmonogramy mogą się nie wykonywać.', { t: DS.fmtTs(d.last_tick) }))));
     return out.length ? h('div', { class: 'ds-stack', style: 'margin-bottom:var(--gap)' }, out) : null;
   }

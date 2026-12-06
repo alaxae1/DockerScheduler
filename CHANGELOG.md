@@ -3,6 +3,21 @@
 Wszystkie istotne zmiany w projekcie są opisane w tym pliku.
 Format oparty na [Keep a Changelog](https://keepachangelog.com/pl/1.1.0/), wersjonowanie zgodne z [Semantic Versioning](https://semver.org/lang/pl/).
 
+## [0.3.2] — 2026-12-06
+
+### Naprawiono
+- **Przyciski „Uruchom”, „Zatrzymaj”, „Restart”, „Uruchom grupę” i „Zatrzymaj grupę” nie działały.** Pole `action` z czasownikiem (start/stop/restart) nadpisywało nazwę wywołania API (`act`), więc serwer odpowiadał „Nieznana akcja”. Czasownik idzie teraz w polu `op`, a nazwa wywołania nie może zostać nadpisana.
+- **Zegar (cron) nie rejestrował się w systemie.** Gdy plik `DockerScheduler.cron` już istniał, a rejestracja przy instalacji się nie udała, zapis harmonogramu nic nie robił. Teraz:
+  - `Cron::sync` ponawia rejestrację, gdy wpisu nie ma w crontabie,
+  - panel sam próbuje zarejestrować zegar przy odczycie stanu (najwyżej raz na minutę),
+  - rejestracja jest ponawiana w tle 15 s po instalacji oraz po starcie serwera i Dockera,
+  - plan B: gdy `update_cron` zawiedzie, wpis jest dopisywany bezpośrednio do crontaba roota.
+- Zegar jest uznawany za aktywny również wtedy, gdy ostatni tick był w ciągu 2,5 minuty (koniec fałszywych alarmów).
+
+### Dodano
+- Przycisk **„Zarejestruj zegar teraz”** w czerwonym banerze oraz wyświetlanie powodu niepowodzenia rejestracji.
+- Testy automatyczne (`tests/run.php`) uruchamiane w CI.
+
 ## [0.3.1] — 2026-12-06
 
 ### Dodano
