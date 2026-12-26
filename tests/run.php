@@ -168,6 +168,61 @@ check('Wyczyść historię', ($r['ok'] ?? false) && Api::handle('history', [])['
 $r = Api::handle('delete_schedule', ['id' => 'zzzz']);
 check('Niepoprawne ID → błąd walidacji', ($r['ok'] ?? true) === false);
 
+/* 7b. Zależności: włączenie jednej pozycji włącza wymagane, zatrzymanie zwalnia nieużywane */
+$setSt = function (array $m) use ($tmp) { foreach ($m as $n => $v) file_put_contents("$tmp/state/$n", "$v\n"); DS\Docker::invalidate(); file_put_contents(getenv('DS_TEST_LOG'), ''); };
+$getSt = fn(string $n) => trim((string)file_get_contents("$tmp/state/$n"));
+$C = fn(string $n) => ['type' => 'container', 'name' => $n];
+$dlog = fn() => (string)file_get_contents(getenv('DS_TEST_LOG'));
+$dep = fn(string $t, array $needs, bool $sw = false) => Api::handle('save_dependency', ['dependency' => ['target' => $C($t), 'needs' => array_map($C, $needs), 'stop_with' => $sw]]);
+$cfg0 = Config::load(); $cfg0['settings']['dry_run'] = false; $cfg0['settings']['default_delay'] = 0; $cfg0['protected'] = []; $cfg0['dependencies'] = []; Config::save($cfg0);
+$r = $dep('db', ['web'], true);
+check('Zależność: zapis', ($r['ok'] ?? false) && count(Api::handle('state', [])['dependencies']) === 1, json_encode($r));
+$setSt(['web' => 'exited', 'db' => 'exited', 'app' => 'exited']);
+$r = Api::handle('act', ['targets' => [$C('db')], 'op' => 'start']);
+check('Zależność: start db najpierw uruchamia web', $getSt('web') === 'running' && $getSt('db') === 'running' && strpos($dlog(), 'start web') < strpos($dlog(), 'start db'), json_encode($r));
+check('Zależność: wynik mówi, kto jej wymaga', str_contains($r['results'][0]['message'] ?? '', 'wymagany przez db'), json_encode($r));
+$setSt(['web' => 'running', 'db' => 'exited', 'app' => 'exited']);
+$r = Api::handle('act', ['targets' => [$C('db')], 'op' => 'start']);
+check('Zależność: działająca nie jest ruszana', count($r['results']) === 1 && !str_contains($dlog(), 'start web'), json_encode($r));
+$r = Api::handle('act', ['targets' => [$C('web')], 'op' => 'stop']);
+check('Zależność: zatrzymanie wymaganej pozycji ostrzega', ($r['needs_confirm'] ?? false) && str_contains(implode(' ', $r['warnings']), 'web ← db'), json_encode($r));
+$r = Api::handle('act', ['targets' => [$C('db')], 'op' => 'stop']);
+check('Zależność: nieużywana zatrzymuje się razem (stop_with)', $getSt('db') === 'exited' && $getSt('web') === 'exited' && strpos($dlog(), 'db') < strrpos($dlog(), 'stop -t 30 web'), json_encode($r) . $dlog());
+$setSt(['web' => 'running', 'db' => 'running', 'app' => 'running']); // app korzysta z web (sieć kontenera)
+$r = Api::handle('act', ['targets' => [$C('db')], 'op' => 'stop']);
+check('Zależność: używana przez inny kontener zostaje', $getSt('db') === 'exited' && $getSt('web') === 'running', json_encode($r));
+Api::handle('save_protected', ['protected' => [$C('web')]]);
+$setSt(['web' => 'running', 'db' => 'running', 'app' => 'exited']);
+Api::handle('act', ['targets' => [$C('db')], 'op' => 'stop']);
+check('Zależność: chroniona zostaje', $getSt('web') === 'running');
+Api::handle('save_protected', ['protected' => [$C('db')]]);
+$setSt(['web' => 'running', 'db' => 'running', 'app' => 'exited']);
+(new DS\Executor(Config::load()))->runMany([$C('db') + ['delay' => 0]], 'stop', 'schedule');
+check('Zależność: gdy harmonogram pominął chroniony db, web też zostaje', $getSt('web') === 'running' && $getSt('db') === 'running');
+Api::handle('save_protected', ['protected' => []]);
+$dep('db', ['web'], false);
+$setSt(['web' => 'running', 'db' => 'running', 'app' => 'exited']);
+Api::handle('act', ['targets' => [$C('db')], 'op' => 'stop']);
+check('Zależność: bez stop_with wymagana pozycja zostaje', $getSt('web') === 'running');
+$setSt(['web' => 'exited', 'db' => 'exited', 'app' => 'exited']);
+(new DS\Executor(Config::load()))->runMany([$C('db') + ['delay' => 0]], 'start', 'schedule');
+check('Zależność: działa też w harmonogramie', $getSt('web') === 'running' && $getSt('db') === 'running');
+$setSt(['web' => 'exited', 'db' => 'running', 'app' => 'exited']);
+$r = Api::handle('act', ['targets' => [$C('db')], 'op' => 'restart', 'confirm' => true]);
+check('Zależność: restart uruchamia brakującą, nie restartuje jej', $getSt('web') === 'running' && str_contains($dlog(), 'start web') && str_contains($dlog(), 'restart -t 30 db'), $dlog());
+$dep('web', ['app']);
+$r = $dep('app', ['db']);
+check('Zależność: pętla przez trzy pozycje jest odrzucana', ($r['ok'] ?? true) === false && str_contains($r['error'], 'pętla') && count(Config::load()['dependencies']) === 2, json_encode($r));
+check('Zależność: pozycja nie może wymagać siebie', ($dep('app', ['app'])['ok'] ?? true) === false);
+$setSt(['web' => 'exited', 'db' => 'exited', 'app' => 'exited']);
+Api::handle('act', ['targets' => [$C('db')], 'op' => 'start']);
+check('Zależność: łańcuch db → web → app startuje od końca', strpos($dlog(), 'start app') < strpos($dlog(), 'start web') && strpos($dlog(), 'start web') < strpos($dlog(), 'start db') && str_contains($dlog(), 'start app'), $dlog());
+$exp = Api::handle('export', [])['config'];
+Api::handle('import', ['config' => $exp, 'mode' => 'merge']);
+check('Zależność: eksport i import (scalanie) bez duplikatów', count(Config::load()['dependencies']) === 2);
+$dep('db', []); $dep('web', []);
+check('Zależność: pusta lista usuwa wpis', Config::load()['dependencies'] === []);
+
 /* 8. Frontend: spójność z API (każde DS.api('x') istnieje w ACTIONS, brak pola „action” w danych, stan ładowania) */
 $apiSrc = (string)file_get_contents(__DIR__ . '/../src/include/Api.php');
 preg_match("/ACTIONS = \[(.*?)\];/s", $apiSrc, $m);

@@ -3,6 +3,20 @@
 Wszystkie istotne zmiany w projekcie są opisane w tym pliku.
 Format oparty na [Keep a Changelog](https://keepachangelog.com/pl/1.1.0/), wersjonowanie zgodne z [Semantic Versioning](https://semver.org/lang/pl/).
 
+## [0.4.0] — 2026-12-26
+
+### Dodano i zmieniono
+- **Zależności między kontenerami.** W „Grupy i ochrona” ustawisz, co ma się włączać razem z daną pozycją, np. detailing-garaz → searxng. Wymagane pozycje startują jako pierwsze, także z grupy i harmonogramu. Opcja „zatrzymuj razem” wyłącza je, gdy nikt inny ich nie używa. Pętle są odrzucane przy zapisie.
+- **Nowe kolory „Toń”** (domyślne): pełne powierzchnie zamiast rozmyć i stały kolor każdego kontenera. Poprzedni wygląd wybierzesz w Ustawienia → Wygląd.
+- **Mniej przewijania.** Pulpit to zwarta lista z jednym głównym przyciskiem na pozycję i grupami pod ręką. „Grupy i ochrona” mieszczą się w dwóch kolumnach, a ochronę przełącza się bez otwierania okna.
+- **Edytor grupy** pokazuje kolejność i wybór kontenerów obok siebie. Kolejność zmienisz przeciąganiem, strzałkami lub klawiaturą.
+- API: `save_dependency`, pole `dependencies` w konfiguracji, eksporcie i imporcie.
+
+### Naprawiono
+- Lista prześwitywała pod przyciskami w stopce okien.
+- Przyciski akcji miały białe ikony zamiast koloru akcji.
+- Przycisk „Zatrzymaj” był nieaktywny dla wstrzymanych kontenerów.
+
 ## [0.3.3] — 2026-12-06
 
 ### Naprawiono

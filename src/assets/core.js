@@ -79,14 +79,14 @@
 
   /* ---------- preferencje (tylko ta przeglądarka — bez zapisów na pendrive) ---------- */
   const PREF_KEY = 'ds.prefs.v1';
-  DS.prefs = { theme: 'grafit', accent: 'blue', density: 'comfortable', view: 'grid', rev: 3 };
+  DS.prefs = { theme: 'ton', accent: 'blue', density: 'comfortable', view: 'list', rev: 4 };
   try {
     const saved = JSON.parse(localStorage.getItem(PREF_KEY) || '{}');
-    /* 0.3.0: jednorazowe przejście na nowy domyślny wygląd „Grafit”. Gęstość i widok zostają; motyw można przywrócić w Ustawieniach. */
-    if (saved && typeof saved === 'object' && (saved.rev || 0) < 3) { delete saved.theme; delete saved.accent; }
-    Object.assign(DS.prefs, saved, { rev: 3 });
+    /* 0.4.0: jednorazowe przejście na nowy domyślny wygląd „Toń” i zwartą listę. Poprzedni motyw i karty można przywrócić. */
+    if (saved && typeof saved === 'object' && (saved.rev || 0) < 4) { delete saved.theme; delete saved.accent; delete saved.view; }
+    Object.assign(DS.prefs, saved, { rev: 4 });
   } catch (e) { /* tryb prywatny */ }
-  if (!['grafit', 'szron', 'obsydian', 'zmierzch'].includes(DS.prefs.theme)) DS.prefs.theme = 'grafit';
+  if (!['ton', 'grafit', 'szron', 'obsydian', 'zmierzch'].includes(DS.prefs.theme)) DS.prefs.theme = 'ton';
   DS.applyPrefs = () => {
     root.dataset.theme = DS.prefs.theme; root.dataset.accent = DS.prefs.accent; root.dataset.density = DS.prefs.density;
     const lay = shadow.getElementById('ds-layer'); if (lay) { lay.dataset.accent = DS.prefs.accent; lay.dataset.theme = DS.prefs.theme; }
@@ -206,6 +206,36 @@
     return tg.name;
   };
   DS.targetKey = (tg) => (tg.type === 'group' ? 'group:' + tg.id : tg.type + ':' + tg.name);
+  /** Kolorowy znak pozycji: ikona z Unraid, a gdy jej brak — inicjały w stałym kolorze nazwy. */
+  DS.avatar = (type, name, icon) => {
+    let n = 0; for (const ch of name) n = (n * 31 + ch.charCodeAt(0)) % 9973;
+    const w = name.split(/[^A-Za-z0-9]+/).filter(Boolean);
+    const sign = () => (type === 'stack' ? ic('layers', 18) : document.createTextNode(((w[0] || '?')[0] + (w[1] ? w[1][0] : (w[0] || '')[1] || '')).toUpperCase()));
+    const el = h('span', { class: 'ds-av h' + (n % 8), 'aria-hidden': 'true' });
+    if (icon) el.appendChild(h('img', { src: icon, alt: '', loading: 'lazy', referrerPolicy: 'no-referrer', onerror: (e) => e.target.replaceWith(sign()) })); else el.appendChild(sign());
+    return el;
+  };
+  /** Kontener lub stos z bieżących danych (undefined, gdy już nie istnieje). */
+  DS.itemOf = (x) => (x.type === 'stack' ? DS.data.stacks : DS.data.containers).find((c) => c.name === x.name);
+  DS.depOf = (x) => (DS.data.dependencies || []).find((d) => d.target.type === x.type && d.target.name === x.name);
+
+  /** Okienko przy przycisku. Zamyka je klik obok lub Escape. build(el, close) wypełnia treść. */
+  DS.popover = (anchor, build) => {
+    if (DS.closePop) DS.closePop();
+    const r = anchor.getBoundingClientRect(), el = h('div', { class: 'ds-pop', role: 'dialog' });
+    const close = () => { shadow.removeEventListener('mousedown', out, true); document.removeEventListener('mousedown', outDoc, true); document.removeEventListener('keydown', key, true); el.remove(); DS.closePop = null; DS.modalOpen = Math.max(0, (DS.modalOpen || 1) - 1); };
+    const out = (e) => { if (!el.contains(e.target)) close(); };
+    const outDoc = (e) => { if (e.target !== host) close(); };
+    const key = (e) => { if (e.key === 'Escape') { e.stopPropagation(); close(); } };
+    build(el, close);
+    DS.layer().appendChild(el);
+    DS.modalOpen = (DS.modalOpen || 0) + 1; DS.closePop = close;
+    const b = el.getBoundingClientRect(), vw = window.innerWidth, vh = window.innerHeight;
+    el.style.left = Math.max(8, Math.min(r.left, vw - b.width - 8)) + 'px';
+    el.style.top = Math.max(8, r.bottom + 6 + b.height > vh ? Math.min(r.top - b.height - 6, vh - b.height - 8) : r.bottom + 6) + 'px';
+    shadow.addEventListener('mousedown', out, true); document.addEventListener('mousedown', outDoc, true); document.addEventListener('keydown', key, true);
+    return close;
+  };
   DS.isProtected = (type, name) => DS.data.protected.some((p) => p.type === type && p.name === name);
 
   /** Odświeża dane z serwera i przerysowuje widok. */
@@ -238,16 +268,15 @@
       }
       if (!r.ok) { DS.toast(r.error, 'err'); return; }
       const res = r.results || [];
-      const names = (k) => res.filter((x) => x.result === k).map((x) => x.target);
       const cnt = (k) => res.filter((x) => x.result === k).length;
       const msg = [];
-      if (cnt('ok')) msg.push(t(DONE[action]) + ': ' + names('ok').join(', '));
+      Object.keys(DONE).forEach((a) => { const n = res.filter((x) => x.result === 'ok' && x.action === a).map((x) => x.target); if (n.length) msg.push(t(DONE[a]) + ': ' + n.join(', ')); });
       if (cnt('dry-run')) msg.push(t('{n} symulacja (nic nie zmieniono)', { n: cnt('dry-run') }));
       if (cnt('skipped')) msg.push(t('{n} pominięto: {why}', { n: cnt('skipped'), why: res.filter((x) => x.result === 'skipped').map((x) => x.target + ' — ' + x.message).join('; ') }));
       if (cnt('error')) msg.push(t('{n} błąd: {why}', { n: cnt('error'), why: res.filter((x) => x.result === 'error').map((x) => x.target + ' — ' + x.message).join('; ') }));
       if (!res.length) msg.push(t('Serwer nie wykonał żadnej akcji.'));
       DS.toast(msg.join(' · '), cnt('error') || !res.length ? 'err' : cnt('skipped') ? 'warn' : 'ok', 8000);
-      DS.pendingCheck = { action, okTargets: res.filter((x) => x.result === 'ok').map((x) => x.target) };
+      DS.pendingCheck = { action, okTargets: res.filter((x) => x.result === 'ok' && x.action === action).map((x) => x.target) };
     } catch (e) {
       DS.toast(t('Nieoczekiwany błąd: {m}', { m: e && e.message ? e.message : String(e) }), 'err');
     } finally {

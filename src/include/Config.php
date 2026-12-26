@@ -10,6 +10,7 @@ final class Config
     public const LOG_LEVELS = ['error', 'info', 'debug'];
     public const MAX_SCHEDULES = 500;
     public const MAX_GROUPS = 100;
+    public const MAX_DEPENDENCIES = 300;
 
     public static function path(): string { return Util::flashDir() . '/config.json'; }
 
@@ -31,6 +32,7 @@ final class Config
             ],
             'protected' => [],
             'groups' => [],
+            'dependencies' => [],
             'schedules' => [],
         ];
     }
@@ -107,6 +109,30 @@ final class Config
             $cfg['groups'][] = ['id' => $id, 'name' => $name, 'members' => $members, 'delay' => $delay];
         }
 
+        // zależności: „target” potrzebuje „needs” (kontenery lub stosy)
+        $graph = [];
+        foreach (array_slice((array)($in['dependencies'] ?? []), 0, self::MAX_DEPENDENCIES) as $dp) {
+            $t = is_array($dp) && is_array($dp['target'] ?? null) ? self::target($dp['target']) : null;
+            if ($t === null || $t['type'] === 'group') { $errors[] = 'zależność: niepoprawna pozycja'; continue; }
+            $key = self::key($t);
+            if (isset($graph[$key])) { $errors[] = "zależność {$t['name']}: powtórzony wpis"; continue; }
+            $needs = [];
+            foreach ((array)($dp['needs'] ?? []) as $nd) {
+                $n = is_array($nd) ? self::target($nd) : null;
+                if ($n === null || $n['type'] === 'group') { $errors[] = "zależność {$t['name']}: niepoprawny element"; continue; }
+                $nk = self::key($n);
+                if (isset($needs[$nk])) continue;
+                if ($nk === $key || self::reaches($graph, $nk, $key)) {
+                    $errors[] = "zależność {$t['name']} → {$n['name']}: powstałaby pętla (pozycje wymagałyby siebie nawzajem)";
+                    continue;
+                }
+                $needs[$nk] = $n;
+            }
+            if (!$needs) continue;
+            $graph[$key] = array_keys($needs);
+            $cfg['dependencies'][] = ['target' => $t, 'needs' => array_values($needs), 'stop_with' => filter_var($dp['stop_with'] ?? false, FILTER_VALIDATE_BOOLEAN)];
+        }
+
         // harmonogramy
         $schedIds = [];
         foreach (array_slice((array)($in['schedules'] ?? []), 0, self::MAX_SCHEDULES) as $i => $sc) {
@@ -119,6 +145,24 @@ final class Config
             $cfg['schedules'][] = $clean;
         }
         return [$cfg, $errors];
+    }
+
+    /** Klucz pozycji, np. „container:searxng”. */
+    public static function key(array $t): string { return $t['type'] . ':' . ($t['name'] ?? $t['id'] ?? ''); }
+
+    /** Czy w grafie zależności (klucz → klucze wymaganych) da się dojść z $from do $to. */
+    private static function reaches(array $graph, string $from, string $to): bool
+    {
+        $stack = [$from];
+        $seen = [];
+        while ($stack) {
+            $k = array_pop($stack);
+            if ($k === $to) return true;
+            if (isset($seen[$k])) continue;
+            $seen[$k] = true;
+            foreach ($graph[$k] ?? [] as $n) $stack[] = $n;
+        }
+        return false;
     }
 
     /** @return array{type:string,name?:string,id?:string}|null */

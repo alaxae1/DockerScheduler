@@ -6,7 +6,7 @@ namespace DS;
 final class Api
 {
     private const ACTIONS = ['state', 'save_schedule', 'delete_schedule', 'toggle_schedule', 'simulate_schedule', 'save_group', 'delete_group',
-        'save_settings', 'save_protected', 'act', 'register_cron', 'preview', 'calendar', 'history', 'clear_history', 'export', 'import'];
+        'save_settings', 'save_protected', 'save_dependency', 'act', 'register_cron', 'preview', 'calendar', 'history', 'clear_history', 'export', 'import'];
 
     /** @return array<string,mixed> */
     public static function handle(string $action, array $in): array
@@ -65,7 +65,7 @@ final class Api
             'cron_active' => $cron['active'],
             'cron_error' => $cron['error'],
             'last_tick' => Cron::lastTick(),
-            'settings' => $cfg['settings'], 'protected' => $cfg['protected'], 'groups' => $cfg['groups'],
+            'settings' => $cfg['settings'], 'protected' => $cfg['protected'], 'groups' => $cfg['groups'], 'dependencies' => $cfg['dependencies'],
             'schedules' => $sched,
             'containers' => $cont['list'], 'stacks' => $stacks['list'],
         ];
@@ -180,6 +180,23 @@ final class Api
         });
     }
 
+    /** Ustawia, czego potrzebuje jedna pozycja. Pusta lista „needs” usuwa zależność. */
+    private static function doSavedependency(array $in): array
+    {
+        $dp = is_array($in['dependency'] ?? null) ? $in['dependency'] : [];
+        $t = is_array($dp['target'] ?? null) ? Config::target($dp['target']) : null;
+        if ($t === null || $t['type'] === 'group') return self::err('Niepoprawna pozycja', 422);
+        return self::mutate(static function (array $cfg) use ($dp, $t) {
+            $rest = array_values(array_filter($cfg['dependencies'], static fn($x) => Config::key($x['target']) !== Config::key($t)));
+            if (!empty($dp['needs']) && count($rest) >= Config::MAX_DEPENDENCIES) return self::err('Osiągnięto limit zależności', 422);
+            $rest[] = $dp;
+            [$tmp, $errs] = Config::sanitize(['dependencies' => $rest]);
+            if ($errs) return self::err(implode('; ', $errs), 422);
+            $cfg['dependencies'] = $tmp['dependencies'];
+            return ['ok' => true, '_cfg' => $cfg];
+        });
+    }
+
     /** Akcja natychmiastowa. Przy stop/restart wielu pozycji lub zależnościach wymaga potwierdzenia. */
     private static function doAct(array $in): array
     {
@@ -204,7 +221,9 @@ final class Api
             $warn = [];
             foreach ($units as $u) if ($ex->isProtected($u['type'], $u['name'])) $warn[] = $u['name'] . ' jest oznaczony jako chroniony przed harmonogramem — ręczna akcja go jednak wykona.';
             if (count($units) > 1) $warn[] = 'Zatrzymasz lub zrestartujesz ' . count($units) . ' pozycji naraz.';
-            foreach ($units as $u) foreach ($ex->dependentWarnings($u) as $w) $warn[] = 'Zależność: ' . $w . ' (zależne kontenery przestaną działać poprawnie)';
+            foreach ($units as $u) foreach ($ex->dependentWarnings($u, $action === 'stop' ? $units : []) as $w) $warn[] = 'Zależność: ' . $w . ' (zależne kontenery przestaną działać poprawnie)';
+            $also = array_column(array_filter($ex->withDependencies($units, $action, 'manual'), static fn($u) => !empty($u['auto'])), 'name');
+            if ($warn && $also) $warn[] = ($action === 'stop' ? 'Razem z tym zatrzyma się: ' : 'Najpierw uruchomi się: ') . implode(', ', $also) . '.';
             if ($warn) return ['ok' => true, 'needs_confirm' => true, 'warnings' => $warn];
         }
         foreach ($units as &$u) $u['delay'] = $immediate ? 0 : ($u['delay'] ?? 0);
@@ -276,6 +295,11 @@ final class Api
                 $seen = [];
                 foreach (array_merge($cfg['protected'], $imp['protected']) as $p) $seen[$p['type'] . ':' . $p['name']] = $p;
                 $new['protected'] = array_values($seen);
+                $deps = [];
+                foreach (array_merge($cfg['dependencies'], $imp['dependencies']) as $dp) $deps[Config::key($dp['target'])] = $dp;
+                [$tmp, $depErrs] = Config::sanitize(['dependencies' => array_values($deps)]); // połączenie dwóch list może utworzyć pętlę
+                $new['dependencies'] = $tmp['dependencies'];
+                $errs = array_merge($errs, $depErrs);
             }
             return ['ok' => true, 'warnings' => $errs, 'imported' => ['schedules' => count($imp['schedules']), 'groups' => count($imp['groups'])], '_cfg' => $new];
         });
