@@ -69,10 +69,13 @@ final class Cron
         // Plan B: dopisz wpis bezpośrednio (jak zrobiłby to update_cron) i wczytaj crontab.
         $tab = self::crontab();
         $c = @file_get_contents($tab);
-        if ($c !== false && !str_contains($c, '/bin/ds-tick') && is_writable($tab)) {
-            @file_put_contents($tab, rtrim($c, "\n") . "\n" . $want, LOCK_EX);
-            $crontabBin = getenv('DS_CRONTAB_BIN') ?: 'crontab';
-            if (!getenv('DS_CRONTAB')) Proc::run([$crontabBin, $tab], 10);
+        if (!str_contains((string)$c, '/bin/ds-tick')) {
+            // Tak samo jak update_cron: przez „crontab -c /etc/cron.d”, bo tylko wtedy crond dowiaduje się o zmianie.
+            $tmp = Util::ramDir() . '/crontab.new';
+            Util::ensureDir(Util::ramDir(), 0700);
+            @file_put_contents($tmp, ltrim(rtrim((string)$c, "\n") . "\n" . $want, "\n"));
+            Proc::run([getenv('DS_CRONTAB_BIN') ?: 'crontab', '-c', dirname($tab), $tmp], 10);
+            @unlink($tmp);
             if (self::registered()) return ['active' => true, 'error' => ''];
         }
         return ['active' => false, 'error' => $why . '. Spróbuj ponownie zainstalować wtyczkę lub uruchom w terminalu: bash /usr/local/sbin/update_cron'];

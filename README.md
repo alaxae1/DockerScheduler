@@ -21,7 +21,7 @@ Wtyczka Unraid do planowania uruchamiania, zatrzymywania i restartowania kontene
 - Diagnostyka: sprawdza, czy wpis crona jest w systemowym crontabie i kiedy był ostatni tick. Gdy cron nie jest zarejestrowany, panel rejestruje go sam (a przycisk „Zarejestruj zegar teraz” pokazuje powód, jeśli się nie uda).
 - Interfejs w stylu Dark Frosted Glass: motywy **Toń** (domyślny), Grafit, Szron, Obsydian i Zmierzch, 6 kolorów akcentu, gęstość komfortowa lub kompaktowa. Każda akcja ma stały kolor: zielony uruchamia, czerwony zatrzymuje, niebieski restartuje, morski oznacza okno pracy, bursztynowy okno wyłączenia, a fioletowy symulację.
 
-Wtyczka nie działa w tle jako usługa. Jeden wpis crona co minutę uruchamia `ds-tick`, który wykonuje zdarzenia przypadające od poprzedniego ticka. Wpis istnieje tylko wtedy, gdy wtyczka jest włączona i ma aktywne harmonogramy.
+Wtyczka nie działa w tle jako usługa (ręczna akcja z panelu uruchamia tylko krótkotrwały proces `ds-job`). Jeden wpis crona co minutę uruchamia `ds-tick`, który wykonuje zdarzenia przypadające od poprzedniego ticka. Wpis istnieje tylko wtedy, gdy wtyczka jest włączona i ma aktywne harmonogramy.
 
 ## Instalacja
 
@@ -67,6 +67,7 @@ Aktualizacja wymienia tylko pliki wtyczki w `/usr/local/emhttp/plugins/DockerSch
 | --- | --- |
 | `/boot/config/plugins/DockerScheduler.plg` | plik wtyczki (Unraid instaluje go ponownie przy każdym starcie) |
 | `/boot/config/plugins/DockerScheduler/config.json` | konfiguracja i harmonogramy (trwała, na pendrive) |
+| `/boot/config/plugins/DockerScheduler/config.json.bak` | poprzednia wersja konfiguracji (wczytywana, gdy `config.json` jest uszkodzony) |
 | `/boot/config/plugins/DockerScheduler/DockerScheduler.cron` | wpis crona (tylko przy aktywnych harmonogramach) |
 | `/usr/local/emhttp/plugins/DockerScheduler/` | pliki wtyczki (w RAM, odtwarzane przy starcie) |
 | `/tmp/DockerScheduler/` | stan ticków i blokady (w RAM) |
@@ -87,7 +88,7 @@ Aktualizacja wymienia tylko pliki wtyczki w `/usr/local/emhttp/plugins/DockerSch
     ├── DockerScheduler.page
     ├── api.php
     ├── assets/           # interfejs (CSS/JS)
-    ├── bin/              # ds-tick (cron), ds-boot (start/odtworzenie crona)
+    ├── bin/              # ds-tick (cron), ds-boot (start/odtworzenie crona), ds-job (ręczne akcje w tle)
     ├── event/            # zdarzenia Unraid: disks_mounted, docker_started
     └── include/          # logika PHP (harmonogramy, Docker, Compose, konfiguracja, API)
 ```

@@ -6,7 +6,7 @@ namespace DS;
 final class Api
 {
     private const ACTIONS = ['state', 'save_schedule', 'delete_schedule', 'toggle_schedule', 'simulate_schedule', 'save_group', 'delete_group',
-        'save_settings', 'save_protected', 'save_dependency', 'act', 'register_cron', 'preview', 'calendar', 'history', 'clear_history', 'export', 'import'];
+        'save_settings', 'save_protected', 'save_dependency', 'act', 'job', 'register_cron', 'preview', 'calendar', 'history', 'clear_history', 'export', 'import'];
 
     /** @return array<string,mixed> */
     public static function handle(string $action, array $in): array
@@ -203,6 +203,7 @@ final class Api
         // „action” to nazwa wywołania API („act”) — czasownik (start/stop/restart) przychodzi w polu „op”.
         $action = (string)($in['op'] ?? '');
         if (!in_array($action, ['start', 'stop', 'restart'], true)) return self::err('Niepoprawna akcja', 422);
+        Docker::invalidate(); // decyzje („już działa”) na podstawie bieżącego stanu, nie pamięci podręcznej
         $cfg = Config::load();
         $units = [];
         $immediate = $action === 'start' && filter_var($in['immediate'] ?? false, FILTER_VALIDATE_BOOLEAN);
@@ -228,8 +229,20 @@ final class Api
         }
         foreach ($units as &$u) $u['delay'] = $immediate ? 0 : ($u['delay'] ?? 0);
         unset($u);
+        if (filter_var($in['background'] ?? false, FILTER_VALIDATE_BOOLEAN) && ($job = Jobs::start($units, $action)) !== null) return ['ok' => true, 'job' => $job];
         $res = $ex->runMany($units, $action, 'manual');
         return ['ok' => true, 'results' => $res, 'dry_run' => !empty($cfg['settings']['dry_run'])];
+    }
+
+    /** Stan akcji uruchomionej w tle (act z background). */
+    private static function doJob(array $in): array
+    {
+        $id = (string)($in['id'] ?? '');
+        if (!Util::validId($id)) return self::err('Niepoprawny identyfikator', 422);
+        $job = Jobs::get($id);
+        if ($job === null) return self::err('Nie znaleziono zadania', 404);
+        if ($job['status'] === 'failed') return self::err((string)$job['error'], 500);
+        return ['ok' => true] + $job;
     }
 
     /** Podgląd zdarzeń szkicu harmonogramu w najbliższych N dniach (kreator). */

@@ -30,7 +30,9 @@ final class Compose
     {
         $cfg = getenv('DS_COMPOSE_MANAGER_CFG') ?: '/boot/config/plugins/compose.manager/compose.manager.cfg';
         $ini = @parse_ini_file($cfg, false, INI_SCANNER_RAW);
-        $root = is_array($ini) ? trim((string)($ini['PROJECTS_FOLDER'] ?? ''), "\"' ") : '';
+        if (!is_array($ini)) $ini = [];
+        // Compose Manager zapisuje PROJECTS_FOLDER dopiero po zmianie ustawień — wcześniej obowiązuje katalog domyślny
+        $root = trim((string)($ini['PROJECTS_FOLDER'] ?? ''), "\"' ") ?: dirname($cfg) . '/projects';
         return ($root !== '' && is_dir($root)) ? rtrim($root, '/') : null;
     }
 
@@ -42,8 +44,10 @@ final class Compose
             $base = basename($dir);
             $read = static fn(string $f) => is_file("$dir/$f") ? trim((string)@file_get_contents("$dir/$f")) : '';
             $project = $read('project_name');
-            if ($project === '') $project = strtolower(preg_replace('/[^a-zA-Z0-9_-]/', '', $base) ?? '');
-            $project = ltrim($project, '_-');
+            $legacy = ltrim($project !== '' ? $project : strtolower(preg_replace('/[^a-zA-Z0-9_-]/', '', $base) ?? ''), '_-'); // nazwa z wersji ≤ 0.3.3
+            // Tak nazywa projekt sam Compose Manager (sanitizeStr); inna nazwa = drugi, zdublowany stos
+            if ($project === '') $project = strtolower(strtr($read('name') ?: $base, '. -', '___'));
+            if (!Util::validProjectName($project)) $project = $legacy;
             if (!Util::validProjectName($project)) continue;
             $workDir = $dir;
             $indirect = $read('indirect');
@@ -51,7 +55,8 @@ final class Compose
             $files = self::findFiles($workDir);
             if (!$files && $workDir !== $dir) $files = self::findFiles($dir);
             if (!$files) continue; // bez plików compose nie da się uruchomić stosu od zera
-            $out[$project] = ['display' => $read('name') ?: $base, 'dir' => $workDir, 'files' => $files];
+            $out[$project] = ['display' => $read('name') ?: $base, 'dir' => $workDir, 'files' => $files,
+                'env' => is_file($read('envpath')) ? $read('envpath') : '', 'alias' => $legacy];
         }
         return $out;
     }
@@ -69,6 +74,23 @@ final class Compose
         return [];
     }
 
+    /** Stos z Compose Managera, który już istnieje w Dockerze pod inną nazwą, dostaje tę nazwę (po ścieżce pliku compose lub dawnej nazwie). */
+    private static function matchRunning(array $containers, array $ls, array $mgr): array
+    {
+        $known = array_flip(array_filter(array_column($containers, 'project'), 'strlen')) + $ls;
+        $out = [];
+        foreach ($mgr as $name => $m) {
+            if (!isset($known[$name])) {
+                $hit = null;
+                foreach ($ls as $p => $x) if (in_array($m['files'][0] ?? '', $x['files'], true)) { $hit = $p; break; }
+                if ($hit === null && isset($known[$m['alias'] ?? '']) && !isset($mgr[$m['alias']])) $hit = $m['alias'];
+                if ($hit !== null && !isset($mgr[$hit])) $name = $hit;
+            }
+            $out[$name] = $m;
+        }
+        return $out;
+    }
+
     /**
      * Scala źródła w listę stosów.
      * @param array $containers wynik Docker::parsePs
@@ -79,6 +101,7 @@ final class Compose
     public static function merge(array $containers, array $ls, array $mgr): array
     {
         $stacks = [];
+        $mgr = self::matchRunning($containers, $ls, $mgr);
         foreach ($containers as $c) {
             if ($c['project'] === '' || !Util::validProjectName($c['project'])) continue;
             $p = $c['project'];
@@ -104,6 +127,8 @@ final class Compose
                 'containers_running' => $running,
                 'containers' => array_column($st['containers'], 'name'),
                 'files' => $files,
+                'env' => $mgr[$name]['env'] ?? '',
+                'alias' => $mgr[$name]['alias'] ?? '',
                 'dir' => $mgr[$name]['dir'] ?? ($files ? dirname($files[0]) : ''),
                 'source' => isset($mgr[$name]) ? 'compose.manager' : 'docker',
                 'can_create' => (bool)$files,
@@ -141,6 +166,7 @@ final class Compose
             $ls = $r['code'] === 0 ? self::parseLs($r['out']) : [];
             $root = self::managerRoot();
             $mgr = $root ? self::scanManagerProjects($root) : [];
+            if (!$cont['ok']) return null;
             $stacks = self::merge($cont['list'], $ls, $mgr);
             foreach ($stacks as &$s) {
                 if ($s['services'] === 0 && $s['files']) $s['services'] = self::countServices($s['files']);
@@ -152,7 +178,9 @@ final class Compose
 
     public static function find(string $name): ?array
     {
-        foreach (self::stacks()['list'] as $s) if ($s['name'] === $name) return $s;
+        $list = self::stacks()['list'];
+        foreach ($list as $s) if ($s['name'] === $name) return $s;
+        foreach ($list as $s) if ($s['alias'] === $name) return $s; // harmonogram zapisany pod dawną nazwą
         return null;
     }
 
@@ -171,6 +199,7 @@ final class Compose
                 $cmd = [$bin, 'compose', '-p', $name];
                 foreach ($stack['files'] as $f) { $cmd[] = '-f'; $cmd[] = $f; }
                 if (!empty($stack['dir'])) { $cmd[] = '--project-directory'; $cmd[] = $stack['dir']; }
+                if (!empty($stack['env'])) { $cmd[] = '--env-file'; $cmd[] = $stack['env']; }
                 array_push($cmd, 'up', '-d');
                 return $cmd;
             case 'stop':

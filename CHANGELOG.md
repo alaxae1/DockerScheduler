@@ -17,6 +17,18 @@ Format oparty na [Keep a Changelog](https://keepachangelog.com/pl/1.1.0/), wersj
 - Przyciski akcji miały białe ikony zamiast koloru akcji.
 - Przycisk „Zatrzymaj” był nieaktywny dla wstrzymanych kontenerów.
 
+## [0.3.4] — 2026-12-26
+
+### Naprawiono
+- **Zatrzymywanie i uruchamianie dużych grup kończyło się błędem w panelu.** Cała akcja mieściła się w jednym żądaniu, a serwer WWW (nginx) domyślnie przerywa je po 60 s. Ręczne akcje działają teraz w tle (`bin/ds-job`), a panel odpytuje o wynik i na bieżąco odświeża stan. Zamknięcie karty nie przerywa akcji.
+- Harmonogramy, które przypadły podczas długiej akcji (ponad 10 minut), przepadały. Teraz są nadrabiane zaraz po niej.
+- Kontener wstrzymany (Pause) nie dawał się uruchomić ani zatrzymać.
+- Stosy z Compose Managera z myślnikiem, spacją lub kropką w nazwie były rozpoznawane pod inną nazwą, więc widać było duplikat, a start mógł utworzyć drugą kopię stosu. Harmonogramy zapisane pod dawną nazwą nadal działają.
+- Stosy z Compose Managera nie były widoczne, dopóki nie zmieniono jego ustawień (brak `PROJECTS_FOLDER` w pliku cfg). Wskazany plik `.env` (`envpath`) jest przekazywany przy tworzeniu stosu.
+- Gdy Docker nie odpowiadał, panel co drugi odczyt pokazywał pustą listę bez błędu, a po akcji potrafił pokazać stan sprzed niej.
+- Zapasowa rejestracja zegara wczytywała crontab nie z tego katalogu, z którego czyta go Unraid (`crontab -c /etc/cron.d`).
+- Uszkodzony `config.json` (np. po zaniku prądu) oznaczał utratę harmonogramów i grup. Zapis jest wymuszany na pendrive, a poprzednia wersja zostaje w `config.json.bak` i jest wczytywana automatycznie.
+
 ## [0.3.3] — 2026-12-06
 
 ### Naprawiono
