@@ -2,14 +2,12 @@
 (function () {
   'use strict';
   const DS = window.DS, h = DS.h, ic = DS.ic, t = DS.t, btn = DS.btn;
-  const S = (DS.S = { tab: 'dash', filter: 'all', q: '', sel: new Set(), calFrom: null, hist: [], histFilter: 'all', depQ: '', depFilter: 'all' });
+  const S = (DS.S = { tab: 'dash', filter: 'all', q: '', sel: new Set(), calFrom: null, hist: [], histFilter: 'all' });
 
   /* ================= szkielet ================= */
   DS.render = () => {
     if (!DS.data) return;
-    const d = DS.data, keep = {};
-    DS.root.querySelectorAll('[data-keep]').forEach((e) => (keep[e.dataset.keep] = e.scrollTop)); // przerysowanie nie przewija list na początek
-    const act = DS.shadow.activeElement, typing = act && act.type === 'search' && DS.root.contains(act) ? [act.selectionStart, act.selectionEnd] : null; // ani nie zabiera kursora z wyszukiwarki
+    const d = DS.data;
     DS.fill(DS.root,
       h('div', { class: 'ds-head' },
         h('div', { class: 'ds-title' }, h('div', { class: 'ds-logo' }, ic('clock', 22)),
@@ -20,8 +18,6 @@
           btn(t('Odśwież'), 'refresh-cw', { onclick: () => DS.refresh().then((ok) => ok && DS.toast(t('Dane odświeżone'))), title: t('Pobierz aktualny stan kontenerów z Dockera') }),
           btn(t('Nowy harmonogram'), 'plus', { cls: 'primary keep', onclick: () => DS.editSchedule(null), title: t('Zaplanuj uruchamianie lub zatrzymywanie — krok po kroku') }))),
       banners(), tabs(), views[S.tab]());
-    const box = typing && DS.root.querySelector('input[type=search]'); if (box) { box.focus({ preventScroll: true }); box.setSelectionRange(...typing); }
-    DS.root.querySelectorAll('[data-keep]').forEach((e) => { if (keep[e.dataset.keep]) e.scrollTop = keep[e.dataset.keep]; });
   };
 
   /** Stan zegara harmonogramu w nagłówku — szczegóły (i co zrobić) pokazują banery poniżej. */
@@ -106,7 +102,7 @@
     const list = h('div');
     const draw = () => {
       const items = filtered();
-      list.replaceChildren(items.length ? h('div', { class: 'ds-cards ' + (DS.prefs.view === 'list' ? 'list' : '') }, items.map(DS.prefs.view === 'list' ? row : card))
+      list.replaceChildren(items.length ? h('div', { class: 'ds-cards ' + (DS.prefs.view === 'list' ? 'list' : '') }, items.map(card))
         : h('div', { class: 'ds-empty ds-panel' }, ic('search', 28), h('p', null, t('Nic nie pasuje do filtrów.'))));
       selbar.replaceChildren(...selbarKids());
       selbar.hidden = S.sel.size === 0;
@@ -129,10 +125,11 @@
       ['grid', 'list'].map((v) => h('button', { type: 'button', 'aria-pressed': String(DS.prefs.view === v), title: v === 'grid' ? t('Siatka kart') : t('Lista'), 'aria-label': v === 'grid' ? t('Siatka kart') : t('Lista'),
         onclick: () => { DS.prefs.view = v; DS.applyPrefs(); DS.render(); } }, ic(v === 'grid' ? 'layout-grid' : 'list', 16))));
     DS.put(wrap,
-      stats(() => { drawChips(); draw(); }), quickGroups(),
-      h('div', { class: 'ds-row ds-tools' },
-        h('div', { class: 'ds-search' }, ic('search', 16), h('input', { class: 'ds-input', type: 'search', placeholder: t('Szukaj po nazwie lub obrazie…'), 'aria-label': t('Szukaj'), value: S.q, oninput: (e) => { S.q = e.target.value; draw(); } })), chipBox, view),
-      selbar, list);
+      stats(() => { drawChips(); draw(); }),
+      h('p', { class: 'ds-muted' }, t('Tu widzisz wszystkie kontenery i stosy Compose. Kliknij ikonę kalendarza na karcie, aby zaplanować uruchamianie lub zatrzymywanie, albo użyj kolorowych przycisków, aby zadziałać od razu.')),
+      h('div', { class: 'ds-row' },
+        h('div', { class: 'ds-search' }, ic('search', 16), h('input', { class: 'ds-input', type: 'search', placeholder: t('Szukaj po nazwie lub obrazie…'), 'aria-label': t('Szukaj'), value: S.q, oninput: (e) => { S.q = e.target.value; draw(); } })), view),
+      chipBox, selbar, list);
     DS.redrawDash = draw;
     draw();
     return wrap;
@@ -162,56 +159,19 @@
     return box;
   }
 
-  /** Grupy pod ręką: uruchom lub zatrzymaj jednym kliknięciem, bez zmiany zakładki. */
-  const groupUp = (g) => g.members.filter((m) => { const x = DS.itemOf(m); return x && (x.state === 'running' || x.state === 'partial'); }).length;
-  const groupBtns = (g) => {
-    const tg = [{ type: 'group', id: g.id }], bv = DS.busy.get('group:' + g.id), up = groupUp(g);
-    return [btn('', 'play', { cls: 'icon sm good', title: t('Uruchom grupę „{n}”', { n: g.name }), busy: bv === 'start', disabled: !!bv || !g.members.length || up === g.members.length, onclick: () => DS.runAction(tg, 'start', null, { immediate: true }) }),
-      btn('', 'square', { cls: 'icon sm danger', title: t('Zatrzymaj grupę „{n}”', { n: g.name }), busy: bv === 'stop', disabled: !!bv || !up, onclick: () => DS.runAction(tg, 'stop') })];
-  };
-  function quickGroups() {
-    if (!DS.data.groups.length) return null;
-    return h('div', { class: 'ds-quick', role: 'group', 'aria-label': t('Grupy') }, DS.data.groups.map((g) => h('div', { class: 'ds-qg' },
-      h('button', { type: 'button', class: 'ds-qg-n', title: t('Edytuj grupę'), onclick: () => DS.editGroup(g) }, h('b', null, g.name), h('span', null, groupUp(g) + '/' + g.members.length + ' ' + t('działa'))), groupBtns(g))));
-  }
-
-  const needsText = (it) => { const dp = DS.depOf(it); return dp ? dp.needs.map((n) => n.name).join(', ') : ''; };
-
-  /** Zwarty wiersz pulpitu: stan, najbliższe zdarzenie i jedna główna akcja zależna od stanu. */
-  function row(it) {
-    const key = it.type + ':' + it.name, next = nextFor(it), prot = DS.isProtected(it.type, it.name), needs = needsText(it);
-    const [stl] = DS.STATE[it.state] || DS.STATE.other, on = ['running', 'partial', 'paused', 'restarting'].includes(it.state);
-    const target = [{ type: it.type, name: it.name }], bv = DS.busy.get(key);
-    const el = h('div', { class: 'ds-item' + (S.sel.has(key) ? ' sel' : '') + (on ? ' on' : '') },
-      h('label', { class: 'ds-item-sel', title: t('Zaznacz, aby działać na wielu naraz') }, h('input', { type: 'checkbox', class: 'ds-sel', checked: S.sel.has(key), 'aria-label': t('Zaznacz {n}', { n: it.title }),
-        onchange: (e) => { e.target.checked ? S.sel.add(key) : S.sel.delete(key); el.classList.toggle('sel', e.target.checked); DS.redrawDash && DS.redrawDash(); } })),
-      DS.avatar(it.type, it.name, it.icon),
-      h('div', { class: 'ds-item-tx' }, h('div', { class: 'ds-item-n' }, h('b', { title: it.title }, it.title), h('span', { class: 'ds-dotstate st-' + it.state }), h('span', { class: 'ds-item-st st-' + it.state }, t(stl)), prot ? h('span', { class: 'ds-item-p', title: t('Harmonogram nie zatrzyma tej pozycji') }, ic('shield-check', 14)) : null),
-        h('div', { class: 'ds-item-s' }, needs ? h('span', { class: 'ds-need', title: t('Uruchamia też: {n}', { n: needs }) }, ic('link-2', 14), needs) : null,
-          next ? h('span', { class: 'ds-item-nx c-' + next.ev.action, title: DS.fmtRel(next.ev.ts) + (next.via ? ' (' + next.via + ')' : '') }, ic(DS.ACTION[next.ev.action].icon, 12), DS.fmtTs(next.ev.ts)) : needs ? null : h('span', { title: it.sub }, it.sub))),
-      h('div', { class: 'ds-item-a' },
-        btn('', 'link-2', { cls: 'icon sm quiet' + (needs ? ' dep' : ''), title: t('Co ma się włączać razem z tą pozycją?'), onclick: (e) => DS.editNeeds(e.currentTarget, it) }),
-        btn('', 'calendar-days', { cls: 'icon sm quiet', title: t('Dodaj harmonogram dla tej pozycji'), onclick: () => DS.editSchedule({ target: { type: it.type, name: it.name } }) }),
-        btn('', 'rotate-cw', { cls: 'icon sm quiet', title: t('Restart teraz'), busy: bv === 'restart', disabled: !!bv || !on, onclick: () => DS.runAction(target, 'restart') }),
-        on && !(it.state === 'partial' && bv !== 'stop') ? btn(t('Zatrzymaj'), 'square', { cls: 'sm danger main', title: t('Zatrzymaj teraz'), busy: bv === 'stop', disabled: !!bv, onclick: () => DS.runAction(target, 'stop') })
-          : btn(t('Uruchom'), 'play', { cls: 'sm good main', title: needs ? t('Uruchom razem z: {n}', { n: needs }) : t('Uruchom teraz'), busy: bv === 'start', disabled: !!bv, onclick: () => DS.runAction(target, 'start') }),
-        it.state === 'partial' ? btn('', 'square', { cls: 'icon sm danger', title: t('Zatrzymaj teraz'), disabled: !!bv, onclick: () => DS.runAction(target, 'stop') }) : null));
-    return el;
-  }
-
   function card(it) {
     const key = it.type + ':' + it.name, next = nextFor(it), prot = DS.isProtected(it.type, it.name);
     const [stl, stc] = DS.STATE[it.state] || DS.STATE.other;
-    const on = ['running', 'partial', 'paused', 'restarting'].includes(it.state);
+    const on = it.state === 'running' || it.state === 'partial';
     const target = [{ type: it.type, name: it.name }], bv = DS.busy.get(key);
     const el = h('div', { class: 'ds-panel ds-card' + (S.sel.has(key) ? ' sel' : '') },
       h('label', { class: 'ds-selbox', title: t('Zaznacz, aby działać na wielu naraz') }, h('input', { type: 'checkbox', class: 'ds-sel', checked: S.sel.has(key), 'aria-label': t('Zaznacz {n}', { n: it.title }),
         onchange: (e) => { e.target.checked ? S.sel.add(key) : S.sel.delete(key); el.classList.toggle('sel', e.target.checked); DS.redrawDash && DS.redrawDash(); } })),
       h('div', { class: 'ds-card-top' },
-        DS.avatar(it.type, it.name, it.icon),
+        h('div', { class: 'ds-avatar' }, it.icon ? h('img', { src: it.icon, alt: '', loading: 'lazy', referrerPolicy: 'no-referrer', onerror: (e) => e.target.replaceWith(ic(it.type === 'stack' ? 'layers' : 'box', 22)) }) : ic(it.type === 'stack' ? 'layers' : 'box', 22)),
         h('div', { class: 'ds-card-main' }, h('div', { class: 'ds-card-name', title: it.title }, it.title), h('div', { class: 'ds-card-sub', title: it.sub }, it.sub))),
       h('div', { class: 'ds-row', style: 'gap:6px' }, h('span', { class: 'ds-pill ' + stc }, t(stl)), it.type === 'stack' ? h('span', { class: 'ds-tag' }, ic('layers', 12), t('stos')) : null,
-        it.tag ? h('span', { class: 'ds-tag' }, it.tag) : null, prot ? h('span', { class: 'ds-tag prot', title: t('Harmonogram nie zatrzyma tej pozycji') }, ic('shield-check', 12), t('chroniony')) : null, needsText(it) ? h('span', { class: 'ds-need', title: t('Uruchamia też: {n}', { n: needsText(it) }) }, ic('link-2', 13), needsText(it)) : null),
+        it.tag ? h('span', { class: 'ds-tag' }, it.tag) : null, prot ? h('span', { class: 'ds-tag prot', title: t('Harmonogram nie zatrzyma tej pozycji') }, ic('shield-check', 12), t('chroniony')) : null),
       next
         ? h('div', { class: 'ds-next c-' + next.ev.action, title: DS.fmtRel(next.ev.ts) }, ic('clock', 14), h('span', null, DS.fmtTs(next.ev.ts) + ' · ', h('b', null, t(DS.ACTION[next.ev.action].short)), next.via ? ' (' + next.via + ')' : ''))
         : h('div', { class: 'ds-next' }, ic('clock', 14), t('brak zaplanowanych zdarzeń')),
@@ -328,45 +288,24 @@
   /* ================= grupy i ochrona ================= */
   function groups() {
     const d = DS.data;
-    const gl = d.groups.map((g) => h('div', { class: 'ds-grp' },
-      h('div', { class: 'ds-grp-h' }, h('div', { class: 'ds-grow' }, h('h3', null, g.name), h('span', null, groupUp(g) + '/' + g.members.length + ' ' + t('działa') + ' · ' + t('co {s} s', { s: g.delay == null ? d.settings.default_delay : g.delay }))),
-        groupBtns(g),
-        btn('', 'pencil', { cls: 'icon sm quiet', title: t('Edytuj grupę'), onclick: () => DS.editGroup(g) }),
-        btn('', 'trash-2', { cls: 'icon sm quiet', title: t('Usuń grupę'), onclick: async () => { if (await DS.confirm(t('Usunąć grupę?'), t('Grupa „{n}” zostanie usunięta. Kontenery pozostaną bez zmian.', { n: g.name }), t('Usuń'), true)) { const r = await DS.api('delete_group', { id: g.id }); r.ok ? DS.toast(t('Usunięto')) : DS.toast(r.error, 'err'); DS.refresh(true); } } })),
-      h('div', { class: 'ds-grp-m' }, g.members.length ? g.members.map((m) => { const x = DS.itemOf(m); return h('span', { title: x ? t((DS.STATE[x.state] || DS.STATE.other)[0]) : t('Nie istnieje') }, h('i', { class: 'ds-dotstate st-' + (x ? x.state : 'missing') }), m.name); }) : t('Pusta grupa'))));
-
-    const list = h('div', { class: 'ds-deps', 'data-keep': 'deps' });
-    const filters = [['all', 'Wszystkie'], ['deps', 'Z zależnościami'], ['protected', 'Chronione']];
-    const chips = h('div', { class: 'ds-chips' });
-    const draw = () => {
-      const q = S.depQ.trim().toLowerCase();
-      const items = allItems().filter((it) => (!q || (it.title + ' ' + needsText(it)).toLowerCase().includes(q)) && (S.depFilter === 'all' || (S.depFilter === 'deps' ? !!DS.depOf(it) : DS.isProtected(it.type, it.name))))
-        .sort((a, b) => !!DS.depOf(b) - !!DS.depOf(a));
-      DS.fill(chips, filters.map(([id, l]) => h('button', { type: 'button', class: 'ds-chip', 'aria-pressed': String(S.depFilter === id), onclick: () => { S.depFilter = id; draw(); } }, t(l))));
-      DS.fill(list, items.length ? items.map(depRow) : h('div', { class: 'ds-empty' }, S.depFilter === 'deps' ? t('Nie ma jeszcze zależności. Wybierz „Wszystkie” i kliknij „Dodaj” przy kontenerze.') : t('Nic nie pasuje do filtrów.')));
-    };
-    draw();
-    return h('div', { class: 'ds-split' },
-      h('section', { class: 'ds-panel' },
-        h('div', { class: 'ds-sech' }, h('h2', { class: 'ds-grow' }, t('Grupy')), btn(t('Nowa grupa'), 'plus', { cls: 'sm primary keep', onclick: () => DS.editGroup(null) })),
-        h('div', { class: 'ds-grps', 'data-keep': 'groups' }, gl.length ? gl : h('div', { class: 'ds-empty' }, t('Grupa uruchamia kilka kontenerów jednym kliknięciem, w ustalonej kolejności.')))),
-      h('section', { class: 'ds-panel' },
-        h('div', { class: 'ds-sech' }, h('h2', { class: 'ds-grow' }, t('Zależności i ochrona')), chips,
-          h('div', { class: 'ds-search' }, ic('search', 16), h('input', { class: 'ds-input', type: 'search', placeholder: t('Szukaj…'), 'aria-label': t('Szukaj'), value: S.depQ, oninput: (e) => { S.depQ = e.target.value; draw(); } }))),
-        h('div', { class: 'ds-dep ds-dep-h', 'aria-hidden': 'true' }, h('span', null, t('Gdy włączam…')), h('span', null, t('…włącz też')), h('span', { title: t('Harmonogram nie zatrzyma i nie zrestartuje chronionej pozycji. Ręczne przyciski działają.') }, t('Ochrona'))),
-        list));
-  }
-
-  function depRow(it) {
-    const dp = DS.depOf(it), prot = DS.isProtected(it.type, it.name);
-    return h('div', { class: 'ds-dep' + (dp ? ' has' : '') },
-      h('div', { class: 'ds-dep-n' }, DS.avatar(it.type, it.name, it.icon), h('b', { title: it.title }, it.title), h('i', { class: 'ds-dotstate st-' + it.state, title: t((DS.STATE[it.state] || DS.STATE.other)[0]) })),
-      h('div', { class: 'ds-dep-w' },
-        dp ? dp.needs.map((n) => h('span', { class: 'ds-need big' }, ic('link-2', 14), n.name, DS.itemOf(n) ? null : ' (' + t('nie istnieje') + ')',
-          h('button', { type: 'button', title: t('Usuń zależność'), 'aria-label': t('Usuń zależność od {n}', { n: n.name }), onclick: () => DS.saveNeeds(it, dp.needs.filter((x) => x !== n), dp.stop_with) }, ic('x', 13)))) : null,
-        btn(t('Dodaj'), 'plus', { cls: 'sm add keep', size: 14, title: t('Wybierz, co ma się włączać razem z „{n}”', { n: it.title }), onclick: (e) => DS.editNeeds(e.currentTarget, it) }),
-        dp ? h('label', { class: 'ds-with', title: t('Po zatrzymaniu „{n}” zatrzymaj też to, czego potrzebował, o ile nikt inny tego nie używa.', { n: it.title }) }, h('input', { type: 'checkbox', checked: dp.stop_with, onchange: (e) => DS.saveNeeds(it, dp.needs, e.target.checked) }), t('zatrzymuj razem')) : null),
-      DS.sw(prot, () => toggleProtect(it), t('Chroń „{n}” przed harmonogramem', { n: it.title })));
+    const gl = d.groups.map((g) => {
+      const t0 = [{ type: 'group', id: g.id }], bv = DS.busy.get('group:' + g.id);
+      return h('div', { class: 'ds-panel ds-stack' },
+        h('div', { class: 'ds-row' }, ic('users', 20), h('h3', { class: 'ds-grow' }, g.name),
+          btn(bv === 'start' ? t('Uruchamianie…') : t('Uruchom grupę'), 'play', { cls: 'good sm', busy: bv === 'start', disabled: !!bv, onclick: () => DS.runAction(t0, 'start', null, { immediate: true }) }), btn(bv === 'stop' ? t('Zatrzymywanie…') : t('Zatrzymaj grupę'), 'square', { cls: 'danger sm', busy: bv === 'stop', disabled: !!bv, onclick: () => DS.runAction(t0, 'stop') }),
+          btn('', 'pencil', { cls: 'icon', title: t('Edytuj grupę'), onclick: () => DS.editGroup(g) }),
+          btn('', 'trash-2', { cls: 'icon danger', title: t('Usuń grupę'), onclick: async () => { if (await DS.confirm(t('Usunąć grupę?'), t('Grupa „{n}” zostanie usunięta. Kontenery pozostaną bez zmian.', { n: g.name }), t('Usuń'), true)) { const r = await DS.api('delete_group', { id: g.id }); r.ok ? DS.toast(t('Usunięto')) : DS.toast(r.error, 'err'); DS.refresh(true); } } })),
+        h('div', { class: 'ds-chips' }, g.members.length ? g.members.map((m, i) => h('span', { class: 'ds-tag' }, (i + 1) + '. ', ic(m.type === 'stack' ? 'layers' : 'box', 12), m.name)) : t('Pusta grupa')),
+        h('div', { class: 'ds-small ds-muted' }, t('Start w podanej kolejności, zatrzymanie w odwrotnej. Opóźnienie między pozycjami: {s} s.', { s: g.delay == null ? d.settings.default_delay + ' (' + t('domyślne') + ')' : g.delay })));
+    });
+    const prot = h('div', { class: 'ds-panel ds-stack' },
+      h('div', { class: 'ds-row' }, ic('shield-check', 20), h('h3', { class: 'ds-grow' }, t('Chronione pozycje')), btn(t('Zmień listę'), 'pencil', { cls: 'sm', onclick: () => DS.editProtected() })),
+      h('p', { class: 'ds-muted' }, t('Harmonogram nie zatrzyma i nie zrestartuje chronionych pozycji (np. bazy danych, z której korzystają inne usługi). Ręczne przyciski nadal działają, ale poprosimy o potwierdzenie przy zależnościach.')),
+      h('div', { class: 'ds-chips' }, d.protected.length ? d.protected.map((p) => h('span', { class: 'ds-tag' }, ic('shield-check', 12), (p.type === 'stack' ? t('stos') + ' ' : '') + p.name)) : h('span', { class: 'ds-muted' }, t('Nic nie jest chronione.'))));
+    return h('div', { class: 'ds-stack' },
+      h('div', { class: 'ds-row' }, h('div', { class: 'ds-grow' }, h('h2', null, t('Grupy')), h('p', { class: 'ds-muted' }, t('Grupa to zestaw kontenerów i stosów uruchamianych razem w ustalonej kolejności, np. „Multimedia”. Harmonogram może dotyczyć całej grupy.'))),
+        btn(t('Nowa grupa'), 'plus', { cls: 'primary keep', onclick: () => DS.editGroup(null) })),
+      gl.length ? gl : h('div', { class: 'ds-panel ds-empty' }, t('Nie masz jeszcze grup.')), prot);
   }
 
   /* ================= historia ================= */
@@ -392,11 +331,11 @@
     const row = (title, desc, ctl) => h('div', { class: 'ds-set' }, h('div', null, h('b', null, title), h('div', { class: 'ds-hint' }, desc)), ctl);
     const num = (key, min, max) => h('input', { class: 'ds-input', type: 'number', min, max, value: s[key], 'aria-label': key, onchange: (e) => save({ [key]: e.target.value }) });
     const sw = (key, label) => DS.sw(s[key], (v) => save({ [key]: v }), label);
-    const themes = [['ton', 'Toń', 'linear-gradient(150deg,#0a1826 45%,#2491ff)'], ['grafit', 'Grafit', 'linear-gradient(150deg,#0b0d12,#2b3550)'], ['szron', 'Szron', 'linear-gradient(150deg,#0a1322,#2a6df4)'], ['obsydian', 'Obsydian', 'linear-gradient(150deg,#0b0b0e,#5c5c78)'], ['zmierzch', 'Zmierzch', 'linear-gradient(150deg,#150c27,#a23cf0)']];
+    const themes = [['grafit', 'Grafit', 'linear-gradient(150deg,#0b0d12,#2b3550)'], ['szron', 'Szron', 'linear-gradient(150deg,#0a1322,#2a6df4)'], ['obsydian', 'Obsydian', 'linear-gradient(150deg,#0b0b0e,#5c5c78)'], ['zmierzch', 'Zmierzch', 'linear-gradient(150deg,#150c27,#a23cf0)']];
     const accents = { blue: '#0a84ff', teal: '#2fd3c4', green: '#34c759', orange: '#ff9f0a', pink: '#ff4f7b', violet: '#a78bfa' };
     const pref = (k, v) => { DS.prefs[k] = v; DS.applyPrefs(); DS.render(); };
     const file = h('input', { type: 'file', accept: 'application/json,.json', hidden: true, onchange: (e) => importFile(e.target.files[0]) });
-    return h('div', { class: 'ds-stack ds-sets' },
+    return h('div', { class: 'ds-stack' },
       h('div', { class: 'ds-panel ds-sec' }, h('h2', null, t('Ogólne')),
         row(t('Wtyczka włączona'), t('Wyłączenie zatrzymuje wszystkie harmonogramy (usuwa wpis zegara). Ręczne przyciski nadal działają.'), sw('enabled', t('Wtyczka włączona'))),
         row(t('Tryb symulacji'), t('Pokazuje w historii, co by się wykonało, ale niczego nie uruchamia ani nie zatrzymuje. Dobre do bezpiecznego sprawdzenia nowych harmonogramów.'), sw('dry_run', t('Tryb symulacji'))),
@@ -416,7 +355,7 @@
         h('div', { class: 'ds-set' }, h('div', null, h('b', null, t('Kolor akcentu'))), h('div', { class: 'ds-swatches' }, Object.keys(accents).map((k) => h('button', { type: 'button', class: 'ds-sw', style: 'background:' + accents[k], title: k, 'aria-label': k, 'aria-pressed': String(DS.prefs.accent === k), onclick: () => pref('accent', k) })))),
         h('div', { class: 'ds-set' }, h('div', null, h('b', null, t('Gęstość widoku')), h('div', { class: 'ds-hint' }, t('Kompaktowa mieści więcej kart na ekranie.'))),
           h('div', { class: 'ds-seg' }, [['comfortable', 'Komfortowa'], ['compact', 'Kompaktowa']].map(([v, l]) => h('button', { type: 'button', 'aria-pressed': String(DS.prefs.density === v), onclick: () => pref('density', v) }, t(l)))))),
-      h('div', { class: 'ds-panel ds-sec' }, h('h2', null, t('Kopia zapasowa i przenoszenie')), h('p', { class: 'ds-muted' }, t('Eksport zapisuje harmonogramy, grupy, zależności, listę chronionych i ustawienia do pliku JSON — możesz go wczytać na innym serwerze.')),
+      h('div', { class: 'ds-panel ds-sec' }, h('h2', null, t('Kopia zapasowa i przenoszenie')), h('p', { class: 'ds-muted' }, t('Eksport zapisuje harmonogramy, grupy, listę chronionych i ustawienia do pliku JSON — możesz go wczytać na innym serwerze.')),
         h('div', { class: 'ds-row' }, btn(t('Eksportuj do pliku'), 'download', { onclick: exportCfg }), btn(t('Importuj z pliku'), 'upload', { onclick: () => file.click() }), file)),
       h('div', { class: 'ds-panel ds-sec' }, h('h2', null, t('Diagnostyka')),
         h('dl', { class: 'ds-kv' }, h('dt', null, t('Wersja')), h('dd', null, d.version), h('dt', null, t('Strefa czasowa (z systemu)')), h('dd', null, d.tz), h('dt', null, t('Docker')), h('dd', null, d.docker_ok ? t('połączono') : t('brak połączenia')),
@@ -457,7 +396,7 @@
     await DS.refresh();
     setInterval(() => {
       const busy = DS.busy.size > 0 || DS.modalOpen || document.hidden || (DS.shadow.activeElement && /INPUT|SELECT|TEXTAREA/.test(DS.shadow.activeElement.tagName));
-      if (!busy && (S.tab === 'dash' || S.tab === 'sched' || S.tab === 'groups')) DS.refresh(true);
+      if (!busy && (S.tab === 'dash' || S.tab === 'sched')) DS.refresh(true);
     }, 20000);
   };
 })();

@@ -1,4 +1,4 @@
-/* Docker Scheduler — kreator harmonogramu, zależności i edytor grup. */
+/* Docker Scheduler — kreator harmonogramu, edytor grup i listy chronionych. */
 (function () {
   'use strict';
   const DS = window.DS, h = DS.h, ic = DS.ic, t = DS.t, btn = DS.btn;
@@ -19,7 +19,7 @@
   ];
 
   /** Wspólny wybierak pozycji (kontenery/stosy/grupy) z wyszukiwarką. */
-  function picker(kinds, selectedFn, onPick, allow) {
+  function picker(kinds, selectedFn, onPick) {
     const list = h('div', { class: 'ds-picklist', role: 'listbox' });
     let q = '';
     const items = () => {
@@ -27,14 +27,14 @@
       if (kinds.includes('container')) d.containers.forEach((c) => out.push({ type: 'container', name: c.name, label: c.name, sub: c.image, icon: 'box', state: c.state }));
       if (kinds.includes('stack')) d.stacks.forEach((s) => out.push({ type: 'stack', name: s.name, label: s.display || s.name, sub: t('stos') + ' · ' + (s.services ? t('{n} usług', { n: s.services }) : t('liczba usług nieznana')), icon: 'layers', state: s.state }));
       if (kinds.includes('group')) d.groups.forEach((g) => out.push({ type: 'group', id: g.id, name: g.name, label: g.name, sub: t('{n} pozycji', { n: g.members.length }), icon: 'users' }));
-      return allow ? out.filter(allow) : out;
+      return out;
     };
     const draw = () => {
       const all = items().filter((x) => (x.label + ' ' + x.sub).toLowerCase().includes(q));
       DS.fill(list, all.length ? all.map((x) => {
         const sel = !!selectedFn(x);
-        return h('button', { type: 'button', class: 'ds-pick', role: 'option', 'aria-pressed': String(sel), 'aria-selected': String(sel), onclick: () => { onPick(x); const top = list.scrollTop; draw(); list.scrollTop = top; } },
-          x.type === 'group' ? h('span', { class: 'ds-pick-ic' }, ic('users', 18)) : DS.avatar(x.type, x.name, (DS.itemOf(x) || {}).icon),
+        return h('button', { type: 'button', class: 'ds-pick', role: 'option', 'aria-pressed': String(sel), 'aria-selected': String(sel), onclick: () => { onPick(x); draw(); } },
+          h('span', { class: 'ds-pick-ic' }, ic(x.icon, 18)),
           h('span', { class: 'ds-pick-tx' }, h('b', null, x.label), h('small', null, x.sub)),
           x.state ? h('span', { class: 'ds-dotstate st-' + x.state, title: t((DS.STATE[x.state] || DS.STATE.other)[0]) }) : null,
           h('span', { class: 'ds-pick-ck' }, ic('check', 16)));
@@ -136,13 +136,10 @@
         const warns = [];
         if (draft.target && draft.target.type !== 'group' && ['stop', 'restart', 'off_window'].includes(draft.action) && DS.isProtected(draft.target.type, draft.target.name)) warns.push(t('Ta pozycja jest chroniona — harmonogram jej nie zatrzyma (zdarzenia zostaną pominięte). Zdejmij ochronę w „Grupy i ochrona”.'));
         if (draft.target && draft.target.type === 'group') { const g = DS.byName(d.groups, 'id', draft.target.id); if (g && !g.members.length) warns.push(t('Ta grupa jest pusta.')); }
-        const tk = draft.target && draft.target.type === 'group' ? (DS.byName(d.groups, 'id', draft.target.id) || { members: [] }).members : draft.target ? [draft.target] : [];
-        const extra = [...new Set(tk.flatMap((x) => (DS.depOf(x) || { needs: [] }).needs.map((n) => n.name)))].filter((n) => !tk.some((x) => x.name === n));
         const sumText = h('div', { class: 'ds-sum-tx' }, t('Sprawdzam…'));
         DS.api('preview', { schedule: payload(), days: 7 }).then((r) => { DS.fill(sumText, r.valid ? [h('b', null, DS.targetLabel(draft.target)), h('span', null, r.description)] : t('Uzupełnij poprzednie kroki: ') + r.errors.join('; ')); });
         return h('div', { class: 'ds-stack' }, h('div', { class: 'ds-sum', id: 'ds-sum' }, h('span', { class: 'ds-sum-ic a-' + draft.action }, ic(DS.ACTION[draft.action].icon, 22)), sumText),
           warns.map((w) => h('div', { class: 'ds-banner warn' }, ic('shield-check', 16), h('div', null, w))),
-          extra.length && draft.action !== 'stop' ? h('div', { class: 'ds-banner' }, ic('link-2', 16), h('div', null, t('Przy uruchamianiu włączy się też: {n}.', { n: extra.join(', ') }))) : null,
           h('div', { class: 'ds-field' }, h('label', { for: 'ds-label' }, t('Nazwa (opcjonalnie)')), h('input', { class: 'ds-input', id: 'ds-label', maxLength: 80, placeholder: t('np. Noc — oszczędzanie energii'), value: draft.label, oninput: (e) => (draft.label = e.target.value) })),
           h('label', { class: 'ds-check ds-card2' }, h('input', { type: 'checkbox', checked: draft.enabled, onchange: (e) => (draft.enabled = e.target.checked) }), h('div', null, h('b', null, t('Harmonogram aktywny')), h('div', { class: 'ds-hint' }, t('Odznacz, aby zapisać go wstrzymanego.')))), preview);
       };
@@ -178,92 +175,45 @@
     return closeFn;
   };
 
-  /* ================= zależności ================= */
-  DS.saveNeeds = async (it, needs, stopWith) => {
-    const r = await DS.api('save_dependency', { dependency: { target: { type: it.type, name: it.name }, needs: needs.map((n) => ({ type: n.type, name: n.name })), stop_with: !!stopWith } });
-    if (!r.ok) DS.toast(r.error, 'err');
-    await DS.refresh(true);
-    return r.ok;
-  };
-  /** Okienko „Gdy włączam X, włącz też…”. Każde kliknięcie zapisuje się od razu. */
-  DS.editNeeds = (anchor, it) => DS.popover(anchor, (el, close) => {
-    const cur = () => DS.depOf(it) || { needs: [], stop_with: false };
-    let saving = false;
-    const same = (a, b) => a.type === b.type && a.name === b.name;
-    const stop = h('input', { type: 'checkbox', checked: cur().stop_with, disabled: !cur().needs.length, onchange: (e) => DS.saveNeeds(it, cur().needs, e.target.checked) });
-    const pick = picker(['container', 'stack'], (x) => cur().needs.some((n) => same(n, x)), async (x) => {
-      if (saving) return; saving = true;
-      const c = cur(), has = c.needs.some((n) => same(n, x));
-      await DS.saveNeeds(it, has ? c.needs.filter((n) => !same(n, x)) : c.needs.concat({ type: x.type, name: x.name }), stop.checked);
-      saving = false; stop.disabled = !cur().needs.length; stop.checked = cur().stop_with; pick.redraw();
-    }, (x) => !same(x, it));
-    DS.put(el, h('div', { class: 'ds-pop-h' }, h('div', { class: 'ds-grow' }, t('Gdy włączam'), ' ', h('b', null, it.title || it.name), ', ', t('włącz też:')), h('button', { type: 'button', class: 'ds-x', 'aria-label': t('Zamknij'), onclick: close }, ic('x', 16))),
-      pick, h('label', { class: 'ds-check' }, stop, h('div', null, h('b', null, t('Zatrzymuj razem')), h('div', { class: 'ds-hint' }, t('Tylko gdy nikt inny tego nie używa.')))));
-  });
-
   /* ================= grupy ================= */
   DS.editGroup = (init) => {
     const g = Object.assign({ name: '', members: [], delay: null }, init ? JSON.parse(JSON.stringify(init)) : {});
-    const same = (a, b) => a.type === b.type && a.name === b.name;
     DS.openModal((m, close) => {
-      m.classList.add('ds-gm');
-      const box = h('div', { class: 'ds-order' }), count = h('span', { class: 'ds-count' });
+      const membersBox = h('div', { class: 'ds-stack', style: 'gap:6px' });
       let pick;
-      const renumber = () => { [...box.querySelectorAll('.ds-member-n')].forEach((n, i) => (n.textContent = String(i + 1))); };
-      const move = (i, to, focus) => {
-        if (to < 0 || to >= g.members.length) return;
-        g.members.splice(to, 0, g.members.splice(i, 1)[0]); drawMembers();
-        const b = box.children[to] && box.children[to].querySelector(focus); if (b) b.focus();
-      };
-      /* Przeciąganie myszą i palcem: przestawiamy sąsiadów, a przeciągany wiersz zostaje w DOM. */
-      const drag = (e, el) => {
-        if (e.button) return;
-        e.preventDefault(); el.classList.add('drag');
-        const mv = (ev) => {
-          const p = el.previousElementSibling, n = el.nextElementSibling;
-          const br = box.getBoundingClientRect(); if (ev.clientY < br.top + 24) box.scrollTop -= 8; else if (ev.clientY > br.bottom - 24) box.scrollTop += 8;
-          const mid = (x) => { const r = x.getBoundingClientRect(); return r.top + r.height / 2; };
-          const i = [...box.children].indexOf(el);
-          if (p && ev.clientY < mid(p)) { el.after(p); [g.members[i - 1], g.members[i]] = [g.members[i], g.members[i - 1]]; renumber(); }
-          else if (n && ev.clientY > mid(n)) { el.before(n); [g.members[i + 1], g.members[i]] = [g.members[i], g.members[i + 1]]; renumber(); }
-        };
-        const up = () => { document.removeEventListener('pointermove', mv); document.removeEventListener('pointerup', up); document.removeEventListener('pointercancel', up); drawMembers(); };
-        document.addEventListener('pointermove', mv); document.addEventListener('pointerup', up); document.addEventListener('pointercancel', up);
-      };
-      const drawMembers = () => {
-        const top = box.scrollTop; count.textContent = String(g.members.length);
-        DS.fill(box, g.members.length ? g.members.map((x, i) => {
-          const live = DS.itemOf(x), dp = DS.depOf(x), extra = dp ? dp.needs.filter((n) => !g.members.some((q) => same(q, n))).map((n) => n.name) : [];
-          const el = h('div', { class: 'ds-member' },
-            h('button', { type: 'button', class: 'ds-grip', title: t('Przeciągnij, aby zmienić kolejność'), 'aria-label': t('{n}: zmień kolejność strzałkami w górę i w dół', { n: x.name }), onpointerdown: (e) => drag(e, el),
-              onkeydown: (e) => { const s = e.key === 'ArrowUp' ? -1 : e.key === 'ArrowDown' ? 1 : 0; if (s) { e.preventDefault(); move(i, i + s, '.ds-grip'); } } }, ic('grip-vertical', 16)),
-            h('span', { class: 'ds-member-n' }, String(i + 1)), DS.avatar(x.type, x.name, live && live.icon),
-            h('div', { class: 'ds-member-tx' }, h('b', { title: x.name }, x.name), extra.length ? h('span', { class: 'ds-need', title: t('Uruchamia też: {n}', { n: extra.join(', ') }) }, ic('link-2', 12), extra.join(', ')) : null),
-            h('button', { type: 'button', class: 'ds-mini up', title: t('Wcześniej'), 'aria-label': t('Wcześniej'), disabled: i === 0, onclick: () => move(i, i - 1, '.up') }, ic('chevron-up', 16)),
-            h('button', { type: 'button', class: 'ds-mini down', title: t('Później'), 'aria-label': t('Później'), disabled: i === g.members.length - 1, onclick: () => move(i, i + 1, '.down') }, ic('chevron-down', 16)),
-            h('button', { type: 'button', class: 'ds-mini del', title: t('Usuń z grupy'), 'aria-label': t('Usuń {n} z grupy', { n: x.name }), onclick: () => { g.members.splice(i, 1); drawMembers(); pick.redraw(); } }, ic('x', 16)));
-          return el;
-        }) : h('div', { class: 'ds-empty' }, t('Wybierz kontenery z listy „Dodaj lub usuń”.')));
-        box.scrollTop = top;
-      };
-      pick = picker(['container', 'stack'], (x) => g.members.some((q) => same(q, x)), (x) => { const i = g.members.findIndex((q) => same(q, x)); if (i >= 0) g.members.splice(i, 1); else g.members.push({ type: x.type, name: x.name }); drawMembers(); if (i < 0) box.scrollTop = box.scrollHeight; });
-      /* Telefon: jedna lista naraz, przełączana zakładką (na szerokim ekranie obie obok siebie). */
-      const panes = h('div', { class: 'ds-panes', 'data-pane': g.members.length ? 'order' : 'pick' });
-      const seg = h('div', { class: 'ds-seg ds-seg-full ds-pane-sw' });
-      const drawSeg = () => DS.fill(seg, [['order', 'Kolejność startu'], ['pick', 'Dodaj lub usuń']].map(([k, l]) => h('button', { type: 'button', 'aria-pressed': String(panes.dataset.pane === k), onclick: () => { panes.dataset.pane = k; drawSeg(); } }, t(l))));
-      drawSeg();
-      DS.put(panes, h('section', { class: 'p-order' }, h('div', { class: 'ds-pane-h' }, h('b', null, t('Kolejność startu')), count, h('span', { class: 'ds-hint' }, t('zatrzymanie w odwrotnej'))), box),
-        h('section', { class: 'p-pick' }, h('div', { class: 'ds-pane-h' }, h('b', null, t('Dodaj lub usuń'))), pick));
-      DS.put(m, modalHead(g.id ? t('Edytuj grupę') : t('Nowa grupa'), null, close),
-        h('div', { class: 'ds-gtop' },
+      const drawMembers = () => DS.fill(membersBox, g.members.length ? g.members.map((x, i) => h('div', { class: 'ds-member' },
+        h('span', { class: 'ds-member-n' }, String(i + 1)), ic(x.type === 'stack' ? 'layers' : 'box', 16), h('b', { class: 'ds-grow' }, x.name),
+        btn('', 'chevron-left', { cls: 'icon sm', title: t('Wcześniej'), disabled: i === 0, onclick: () => { [g.members[i - 1], g.members[i]] = [g.members[i], g.members[i - 1]]; drawMembers(); } }),
+        btn('', 'chevron-right', { cls: 'icon sm', title: t('Później'), disabled: i === g.members.length - 1, onclick: () => { [g.members[i + 1], g.members[i]] = [g.members[i], g.members[i + 1]]; drawMembers(); } }),
+        btn('', 'x', { cls: 'icon sm danger', title: t('Usuń z grupy'), onclick: () => { g.members.splice(i, 1); drawMembers(); pick.redraw(); } }))) : h('div', { class: 'ds-muted' }, t('Dodaj pozycje z listy poniżej.')));
+      const has = (x) => g.members.some((mm) => mm.type === x.type && mm.name === x.name);
+      pick = picker(['container', 'stack'], has, (x) => { const i = g.members.findIndex((mm) => mm.type === x.type && mm.name === x.name); if (i >= 0) g.members.splice(i, 1); else g.members.push({ type: x.type, name: x.name }); drawMembers(); });
+      DS.put(m, modalHead(g.id ? t('Edytuj grupę') : t('Nowa grupa'), t('Grupa uruchamia się w podanej kolejności, a zatrzymuje w odwrotnej.'), close),
+        h('div', { class: 'ds-stack', style: 'margin-top:14px' },
           h('div', { class: 'ds-field' }, h('label', { for: 'ds-gname' }, t('Nazwa grupy')), h('input', { class: 'ds-input', id: 'ds-gname', maxLength: 60, value: g.name, placeholder: t('np. Multimedia'), oninput: (e) => (g.name = e.target.value) })),
-          h('div', { class: 'ds-field', title: t('Przerwa między kolejnymi kontenerami, np. żeby baza danych zdążyła wystartować. Dotyczy harmonogramów; przycisk „Uruchom” startuje bez czekania.') }, h('label', { for: 'ds-gdelay' }, t('Przerwa (s)')), h('input', { class: 'ds-input', id: 'ds-gdelay', type: 'number', min: 0, max: 3600, placeholder: t('domyślnie {s}', { s: DS.data.settings.default_delay }), value: g.delay == null ? '' : g.delay, oninput: (e) => (g.delay = e.target.value === '' ? null : +e.target.value) }))),
-        seg, panes,
+          h('div', { class: 'ds-field' }, h('label', { for: 'ds-gdelay' }, t('Opóźnienie między pozycjami (s) — puste = domyślne')), h('input', { class: 'ds-input', id: 'ds-gdelay', type: 'number', min: 0, max: 3600, value: g.delay == null ? '' : g.delay, oninput: (e) => (g.delay = e.target.value === '' ? null : +e.target.value) }),
+            DS.help(t('Gdy grupa się uruchamia, kontenery startują po kolei, a między nimi jest przerwa — np. żeby baza danych zdążyła wystartować przed aplikacją. Zatrzymanie odbywa się w odwrotnej kolejności.'))),
+          h('div', { class: 'ds-field' }, h('span', { class: 'ds-label' }, t('Kolejność uruchamiania')), membersBox),
+          h('div', { class: 'ds-field' }, h('span', { class: 'ds-label' }, t('Dodaj lub usuń pozycje (kliknij)')), pick)),
         h('div', { class: 'ds-modal-foot' }, btn(t('Anuluj'), null, { cls: 'ghost', onclick: close }), h('span', { class: 'ds-grow' }), btn(t('Zapisz grupę'), 'check', { cls: 'primary keep', onclick: async () => {
           const r = await DS.api('save_group', { group: { id: g.id, name: g.name, members: g.members, delay: g.delay } });
           if (!r.ok) return DS.toast(r.error, 'err'); DS.toast(t('Zapisano grupę')); close(); DS.refresh(true);
         } })));
       drawMembers();
-    }, { width: 920 });
+    }, { width: 660 });
+  };
+
+  /* ================= lista chronionych ================= */
+  DS.editProtected = () => {
+    const list = DS.data.protected.map((p) => ({ type: p.type, name: p.name }));
+    DS.openModal((m, close) => {
+      const has = (x) => list.some((p) => p.type === x.type && p.name === x.name);
+      DS.put(m, modalHead(t('Chronione pozycje'), t('Zaznaczone pozycje nie zostaną zatrzymane ani zrestartowane przez harmonogram.'), close),
+        h('div', { style: 'margin-top:14px' }, picker(['container', 'stack'], has, (x) => { const i = list.findIndex((p) => p.type === x.type && p.name === x.name); if (i >= 0) list.splice(i, 1); else list.push({ type: x.type, name: x.name }); })),
+        h('div', { class: 'ds-modal-foot' }, btn(t('Anuluj'), null, { cls: 'ghost', onclick: close }), h('span', { class: 'ds-grow' }), btn(t('Zapisz'), 'check', { cls: 'primary keep', onclick: async () => {
+          const r = await DS.api('save_protected', { protected: list });
+          if (!r.ok) return DS.toast(r.error, 'err'); DS.toast(t('Zapisano')); close(); DS.refresh(true);
+        } })));
+    }, { width: 580 });
   };
 })();
