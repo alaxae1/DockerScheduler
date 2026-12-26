@@ -38,6 +38,7 @@ final class Config
     public static function load(): array
     {
         $raw = Util::readJson(self::path());
+        if ($raw === null && is_file(self::path())) $raw = Util::readJson(self::path() . '.bak'); // plik uszkodzony (np. zanik prądu)
         if ($raw === null) return self::defaults();
         [$cfg] = self::sanitize($raw);
         return $cfg;
@@ -46,6 +47,8 @@ final class Config
     public static function save(array $cfg): bool
     {
         $json = json_encode($cfg, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+        $old = @file_get_contents(self::path());
+        if (is_string($old) && is_array(json_decode($old, true)) && $old !== $json . "\n") Util::atomicWrite(self::path() . '.bak', $old);
         return $json !== false && Util::atomicWrite(self::path(), $json . "\n");
     }
 

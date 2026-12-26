@@ -17,7 +17,7 @@ final class Util
         $env = getenv('DS_TZ');
         if ($env) return $env;
         $link = @readlink('/etc/localtime');
-        if ($link !== false && preg_match('#zoneinfo/(.+)$#', $link, $m) && in_array($m[1], \DateTimeZone::listIdentifiers(), true)) {
+        if ($link !== false && preg_match('#zoneinfo/(.+)$#', $link, $m) && @timezone_open($m[1]) !== false) {
             return $m[1];
         }
         return date_default_timezone_get() ?: 'UTC';
@@ -54,7 +54,12 @@ final class Util
         if (is_file($path) && @file_get_contents($path) === $data) return true;
         if (!self::ensureDir(dirname($path))) return false;
         $tmp = $path . '.tmp' . getmypid();
-        if (@file_put_contents($tmp, $data, LOCK_EX) === false) return false;
+        $fh = @fopen($tmp, 'w');
+        if (!$fh) return false;
+        $ok = fwrite($fh, $data) === strlen($data) && fflush($fh);
+        if ($ok) @fsync($fh); // pendrive (FAT): bez tego nagłe wyłączenie zostawia pusty plik
+        fclose($fh);
+        if (!$ok) { @unlink($tmp); return false; }
         if (!@rename($tmp, $path)) { @unlink($tmp); return false; }
         return true;
     }

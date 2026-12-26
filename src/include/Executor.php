@@ -89,7 +89,7 @@ final class Executor
             return $this->finish($res('skipped', 'Chroniony — harmonogram nie może go zatrzymać'), $source, $scheduleId, $t0);
         }
         if ($action === 'start' && $running) return $this->finish($res('skipped', 'Już działa'), $source, $scheduleId, $t0);
-        if ($action === 'stop' && !$running && ($unit['type'] === 'container' || $found['state'] !== 'partial')) {
+        if ($action === 'stop' && !$running && $found['state'] !== 'paused' && ($unit['type'] === 'container' || $found['state'] !== 'partial')) {
             return $this->finish($res('skipped', 'Już zatrzymany'), $source, $scheduleId, $t0);
         }
 

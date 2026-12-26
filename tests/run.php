@@ -11,24 +11,30 @@ file_put_contents($fakeDocker, <<<'SH'
 echo "$@" >> "$DS_TEST_LOG"
 st() { f="$DS_TEST_STATE/$1"; if [ -f "$f" ]; then cat "$f"; else [ "$1" = web ] && echo exited || echo running; fi; }
 case "$1" in
-  ps) for n in web db app; do s=$(st $n); echo "{\"ID\":\"id$n\",\"Names\":\"$n\",\"Image\":\"img\",\"State\":\"$s\",\"Status\":\"$s\",\"Labels\":\"\"}"; done;;
+  ps) [ -f "$DS_TEST_STATE/.down" ] && { echo "Cannot connect to the Docker daemon" >&2; exit 1; }; for n in web db app; do s=$(st $n); echo "{\"ID\":\"id$n\",\"Names\":\"$n\",\"Image\":\"img\",\"State\":\"$s\",\"Status\":\"$s\",\"Labels\":\"\"}"; done;;
   inspect) echo '[{"Id":"idweb","Name":"/web","HostConfig":{"NetworkMode":"bridge"},"Config":{"Labels":{}}},{"Id":"iddb","Name":"/db","HostConfig":{"NetworkMode":"bridge"},"Config":{"Labels":{}}},{"Id":"idapp","Name":"/app","HostConfig":{"NetworkMode":"container:idweb"},"Config":{"Labels":{}}}]';;
-  stop) n="${@: -1}"; echo exited > "$DS_TEST_STATE/$n";;
-  start|restart) n="${@: -1}"; echo running > "$DS_TEST_STATE/$n";;
+  stop) n="${@: -1}"; sleep "${DS_TEST_SLOW:-0}"; echo exited > "$DS_TEST_STATE/$n";;
+  unpause) echo running > "$DS_TEST_STATE/$2";;
+  start) if [ "$(st "$2")" = paused ]; then echo "cannot start a paused container, try unpause instead" >&2; exit 1; fi; echo running > "$DS_TEST_STATE/$2";;
+  restart) n="${@: -1}"; echo running > "$DS_TEST_STATE/$n";;
   compose) echo "[]";;
 esac
 exit 0
 SH);
 $fakeCron = $tmp . '/update_cron';
 file_put_contents($fakeCron, "#/bin/bash\n[ -f \"\$DS_TEST_CRON_OK\" ] || exit 3\ncat \"\$DS_FLASH_DIR\"/*.cron > \"\$DS_CRONTAB\"\n"); // bez „!” — jak w Unraid
+// atrapa dcron: „crontab -c <katalog> <plik>” podmienia <katalog>/crontab; bez -c wpis trafiłby nie tam, gdzie czyta crond Unraida
+$fakeCrontab = $tmp . '/crontab-bin';
+file_put_contents($fakeCrontab, "#!/bin/bash\n[ \"\$1\" = -c ] || exit 1\ncp \"\$3\" \"\$2/crontab\"\n");
+chmod($fakeCrontab, 0755);
 chmod($fakeDocker, 0755);
 $env = ['DS_FLASH_DIR' => $tmp . '/flash', 'DS_RAM_DIR' => $tmp . '/ram', 'DS_DOCKER_BIN' => $fakeDocker, 'DS_UPDATE_CRON' => $fakeCron,
-        'DS_CRONTAB' => $tmp . '/crontab', 'DS_TZ' => 'UTC', 'DS_TEST_LOG' => $tmp . '/docker.log', 'DS_TEST_CRON_OK' => $tmp . '/cron-ok', 'DS_TEST_STATE' => $tmp . '/state'];
+        'DS_CRONTAB' => $tmp . '/crontab', 'DS_CRONTAB_BIN' => $fakeCrontab, 'DS_TZ' => 'UTC', 'DS_TEST_LOG' => $tmp . '/docker.log', 'DS_TEST_CRON_OK' => $tmp . '/cron-ok', 'DS_TEST_STATE' => $tmp . '/state'];
 foreach ($env as $k => $v) putenv("$k=$v");
 file_put_contents($env['DS_CRONTAB'], "# root\n");
 
 require __DIR__ . '/../src/include/bootstrap.php';
-use DS\{Api, Config, Cron};
+use DS\{Api, Compose, Config, Cron, Docker, Util};
 
 $fail = 0;
 function check(string $name, bool $ok, string $extra = ''): void { global $fail; echo ($ok ? 'OK   ' : 'FAIL ') . $name . ($ok || $extra === '' ? '' : " — $extra") . "\n"; if (!$ok) $fail++; }
@@ -72,7 +78,7 @@ check('brak aktywnych harmonogramów → cron niepotrzebny', Cron::desired($cfg)
 /* 4. Frontend: czasownik nie może nadpisać nazwy wywołania */
 $core = (string)file_get_contents(__DIR__ . '/../src/assets/core.js');
 check('core.js: action ustawiane po danymi', str_contains($core, 'Object.assign({}, data, { action })'));
-check('core.js: czasownik w polu op', substr_count($core, 'op: action') === 2);
+check('core.js: czasownik w polu op', substr_count($core, 'op: action') === 2 && substr_count($core, 'DS.act(Object.assign(') === 2);
 
 
 /* 5. Zatrzymaj / Restart — pełny przepływ, w tym potwierdzenie zależności i ochrona */
@@ -185,6 +191,79 @@ $views = (string)file_get_contents(__DIR__ . '/../src/assets/views.js');
 check('Karta: przyciski blokowane i ze spinnerem podczas akcji', str_contains($views, "busy: bv === 'stop'") && str_contains($views, 'DS.busy.get(key)'));
 check('Odświeżanie w tle nie przerywa trwającej akcji', str_contains($views, 'DS.busy.size > 0'));
 check('core.js: podwójne kliknięcie jest blokowane', str_contains($core, 'DS.busy.has(k)'));
+
+/* 9. Akcja w tle (regresja 0.3.4: limit 60 s nginx przerywał zatrzymywanie dużych grup) */
+$set = static function (string $n, string $st) use ($tmp) { file_put_contents("$tmp/state/$n", "$st\n"); Docker::invalidate(); };
+$get = static fn(string $n) => trim((string)@file_get_contents("$tmp/state/$n"));
+$wait = static function (string $id): array { for ($i = 0; $i < 100; $i++) { $j = Api::handle('job', ['id' => $id]); if (!in_array($j['status'] ?? '', ['queued', 'running'], true)) return $j; usleep(100000); } return $j; };
+Api::handle('save_settings', ['settings' => ['default_delay' => 0]]);
+putenv('DS_TEST_SLOW=1');
+$set('db', 'running'); $set('app', 'running');
+$t0 = microtime(true);
+$r = Api::handle('act', ['targets' => [['type' => 'container', 'name' => 'db'], ['type' => 'container', 'name' => 'app']], 'op' => 'stop', 'confirm' => true, 'background' => true]);
+$took = microtime(true) - $t0;
+check('Akcja w tle: żądanie wraca od razu z numerem zadania', isset($r['job']) && $took < 0.9 && $get('app') === 'running', json_encode($r) . " $took s");
+$j = $wait((string)($r['job'] ?? ''));
+check('Akcja w tle: wynik ma obie pozycje', ($j['status'] ?? '') === 'done' && array_column($j['results'] ?? [], 'result') === ['ok', 'ok'], json_encode($j));
+check('Akcja w tle: kontenery zatrzymane', $get('db') === 'exited' && $get('app') === 'exited');
+putenv('DS_TEST_SLOW=2');
+$set('db', 'running');
+$r = Api::handle('act', ['targets' => [['type' => 'container', 'name' => 'db']], 'op' => 'stop', 'confirm' => true, 'background' => true]);
+usleep(700000);
+$run = Api::handle('job', ['id' => $r['job']]);
+exec('pkill -9 -f ' . escapeshellarg('ds-job ' . $r['job']));
+usleep(1800000); // blokadę trzyma też trwające jeszcze „docker stop” — zadanie uznajemy za przerwane dopiero po nim
+$j = Api::handle('job', ['id' => $r['job']]);
+check('Akcja w tle: przerwany proces → błąd zamiast wiecznego oczekiwania', ($run['status'] ?? '') === 'running' && ($j['ok'] ?? true) === false && !empty($j['error']), json_encode([$run, $j]));
+putenv('DS_TEST_SLOW');
+check('Zadanie: nieznane lub niepoprawne ID → błąd', Api::handle('job', ['id' => 'deadbeef'])['ok'] === false && Api::handle('job', ['id' => '../x'])['ok'] === false);
+
+/* 10. Kontener wstrzymany (Pause) */
+$set('db', 'paused');
+$r = Api::handle('act', ['targets' => [['type' => 'container', 'name' => 'db']], 'op' => 'start']);
+check('Wstrzymany: Uruchom wznawia', ($r['results'][0]['result'] ?? '') === 'ok' && $get('db') === 'running', json_encode($r));
+$set('db', 'paused');
+$r = Api::handle('act', ['targets' => [['type' => 'container', 'name' => 'db']], 'op' => 'stop', 'confirm' => true]);
+check('Wstrzymany: Zatrzymaj zatrzymuje', ($r['results'][0]['result'] ?? '') === 'ok' && $get('db') === 'exited', json_encode($r));
+
+/* 11. Pamięć podręczna stanu */
+touch("$tmp/state/.down"); Docker::invalidate();
+$a = Api::handle('state', []); $b = Api::handle('state', []);
+check('Docker niedostępny: błąd widać przy każdym odczycie', $a['docker_ok'] === false && $b['docker_ok'] === false && $b['docker_error'] !== '');
+unlink("$tmp/state/.down");
+check('Docker wrócił: lista od razu wraca', count(Api::handle('state', [])['containers']) === 3);
+Docker::invalidate();
+Docker::cached('wyscig', static function () { Docker::invalidate(); return ['stary']; });
+check('Odczyt rozpoczęty przed akcją nie zapisuje starego stanu', Docker::cached('wyscig', static fn() => ['nowy']) === ['nowy']);
+
+/* 12. Zegar: plan B przez „crontab -c” */
+unlink($env['DS_TEST_CRON_OK']);
+file_put_contents($env['DS_CRONTAB'], "# root\n");
+Cron::register(Config::load());
+check('Plan B: wpis dodany przez crontab -c, reszta zachowana', Cron::registered() && str_starts_with((string)file_get_contents($env['DS_CRONTAB']), "# root\n"));
+
+/* 13. Uszkodzony config.json → kopia */
+Api::handle('save_group', ['group' => ['name' => 'Kopia', 'members' => []]]);
+Api::handle('save_settings', ['settings' => ['boot_delay' => 91]]);
+file_put_contents(Config::path(), '');
+check('Pusty config.json: konfiguracja z kopii .bak', in_array('Kopia', array_column(Config::load()['groups'], 'name'), true));
+Api::handle('save_settings', ['settings' => ['boot_delay' => 92]]);
+check('Zapis po awarii nie gubi grup', in_array('Kopia', array_column(Config::load()['groups'], 'name'), true));
+
+/* 14. Compose Manager: katalog domyślny i nazwy projektów */
+$cm = $tmp . '/cm'; $pr = "$cm/projects";
+foreach (['Moj-Stos' => '', 'inny' => 'Media Server.1', 'media-x' => ''] as $dir => $nm) { mkdir("$pr/$dir", 0777, true); file_put_contents("$pr/$dir/docker-compose.yml", "services: {}\n"); if ($nm) file_put_contents("$pr/$dir/name", $nm); }
+file_put_contents("$cm/.env-x", "A=1\n"); file_put_contents("$pr/inny/envpath", "$cm/.env-x");
+putenv("DS_COMPOSE_MANAGER_CFG=$cm/compose.manager.cfg");
+check('Compose Manager: katalog domyślny bez pliku cfg', Compose::managerRoot() === $pr);
+$mgr = Compose::scanManagerProjects($pr);
+check('Compose Manager: nazwy projektów jak w sanitizeStr', isset($mgr['moj_stos'], $mgr['media_server_1'], $mgr['media_x']), json_encode(array_keys($mgr)));
+$m = array_column(Compose::merge([], ['media-x' => ['status' => 'running(1)', 'files' => ["$pr/media-x/docker-compose.yml"]]], $mgr), null, 'name');
+check('Compose: istniejący stos rozpoznany po pliku, bez duplikatu', isset($m['media-x']) && !isset($m['media_x']) && count($m) === 3, json_encode(array_keys($m)));
+$cmd = Compose::buildCommand($m['media_server_1'], 'start', 30);
+check('Compose: plik .env z envpath trafia do polecenia', in_array("$cm/.env-x", $cmd, true) && in_array('--env-file', $cmd, true), json_encode($cmd));
+Docker::invalidate();
+check('Compose: harmonogram z dawną nazwą nadal znajduje stos', (Compose::find('moj-stos')['name'] ?? '') === 'moj_stos');
 
 exec('rm -rf ' . escapeshellarg($tmp));
 echo $fail ? "\n$fail testów nie przeszło\n" : "\nWszystkie testy przeszły\n";

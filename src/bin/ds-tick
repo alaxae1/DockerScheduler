@@ -10,29 +10,34 @@ Util::ensureDir(Util::ramDir(), 0700);
 $lock = fopen(Util::ramDir() . '/tick.lock', 'c');
 if (!$lock || !flock($lock, LOCK_EX | LOCK_NB)) exit(0); // poprzedni tick jeszcze pracuje; następny dogoni zakres
 
-$cfg = Config::load();
-if (empty($cfg['settings']['enabled'])) exit(0);
+// Długa akcja (np. zatrzymanie dużej grupy) blokuje kolejne ticki — po niej nadrabiamy to, co przypadło w międzyczasie.
+$resume = null;
+do {
+    $cfg = Config::load();
+    if (empty($cfg['settings']['enabled'])) exit(0);
 
-$stateFile = Util::ramDir() . '/state.json';
-$state = Util::readJson($stateFile) ?? [];
-$now = Util::now();
-$last = (int)($state['last_tick'] ?? 0);
-$from = ($last > 0 && $now - $last <= 600) ? $last : $now - 60; // po długiej przerwie nie odtwarzamy starych zdarzeń
-if ($from > $now) $from = $now - 60;                            // cofnięcie zegara
-$fired = array_filter((array)($state['fired'] ?? []), static fn($ts) => $now - (int)$ts < 7200);
+    $stateFile = Util::ramDir() . '/state.json';
+    $state = Util::readJson($stateFile) ?? [];
+    $now = Util::now();
+    $last = (int)($state['last_tick'] ?? 0);
+    $from = $resume ?? (($last > 0 && $now - $last <= 600) ? $last : $now - 60); // po długiej przerwie nie odtwarzamy starych zdarzeń
+    if ($from > $now) $from = $now - 60;                            // cofnięcie zegara
+    $fired = array_filter((array)($state['fired'] ?? []), static fn($ts) => $now - (int)$ts < 7200);
 
-$tz = Util::tz();
-$events = [];
-foreach ($cfg['schedules'] as $s) {
-    if (empty($s['enabled'])) continue;
-    foreach (Schedule::due($s, $from, $now, $tz) as $ev) {
-        if (isset($fired[$ev['key']])) continue;
-        $events[] = $ev;
+    $tz = Util::tz();
+    $events = [];
+    foreach ($cfg['schedules'] as $s) {
+        if (empty($s['enabled'])) continue;
+        foreach (Schedule::due($s, $from, $now, $tz) as $ev) {
+            if (isset($fired[$ev['key']])) continue;
+            $events[] = $ev;
+        }
     }
-}
-usort($events, static fn($a, $b) => $a['ts'] <=> $b['ts']);
-foreach ($events as $ev) $fired[$ev['key']] = $now;
+    usort($events, static fn($a, $b) => $a['ts'] <=> $b['ts']);
+    foreach ($events as $ev) $fired[$ev['key']] = $now;
 
-// stan zapisujemy PRZED wykonaniem (długie operacje nie powodują ponownego odpalenia zdarzeń)
-Util::atomicWrite($stateFile, json_encode(['last_tick' => $now, 'fired' => $fired]));
-if ($events) (new Executor($cfg))->runEvents($events);
+    // stan zapisujemy PRZED wykonaniem (długie operacje nie powodują ponownego odpalenia zdarzeń)
+    Util::atomicWrite($stateFile, json_encode(['last_tick' => $now, 'fired' => $fired]));
+    if ($events) (new Executor($cfg))->runEvents($events);
+    $resume = $now;
+} while ($events && Util::now() - $now >= 30);
