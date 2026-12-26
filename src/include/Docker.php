@@ -57,17 +57,28 @@ final class Docker
     public static function cached(string $key, callable $fn): array
     {
         $f = self::cacheFile($key);
+        clearstatcache(true, $f);
         if (is_file($f) && Util::now() - (int)@filemtime($f) < self::TTL) {
             $d = Util::readJson($f);
             if ($d !== null && array_key_exists('v', $d)) return $d['v'];
         }
+        $gen = self::generation();
         $v = $fn();
+        // null = odczyt się nie udał; inna generacja = w trakcie odczytu ktoś wykonał akcję, więc wynik może być nieaktualny
+        if ($v === null) return [];
         Util::ensureDir(Util::ramDir(), 0700);
-        @file_put_contents($f, json_encode(['v' => $v]), LOCK_EX);
+        if ($gen === self::generation()) Util::atomicWrite($f, json_encode(['v' => $v, 'at' => microtime(true)], JSON_INVALID_UTF8_SUBSTITUTE));
         return $v;
     }
 
-    public static function invalidate(): void { foreach (glob(Util::ramDir() . '/cache-*.json') ?: [] as $f) @unlink($f); }
+    private static function generation(): string { return (string)@file_get_contents(Util::ramDir() . '/generation'); }
+
+    public static function invalidate(): void
+    {
+        Util::ensureDir(Util::ramDir(), 0700);
+        @file_put_contents(Util::ramDir() . '/generation', bin2hex(random_bytes(6)));
+        foreach (glob(Util::ramDir() . '/cache-*.json') ?: [] as $f) @unlink($f);
+    }
 
     /** @return array{ok:bool,list:array,error:string} */
     public static function containers(): array
@@ -75,7 +86,7 @@ final class Docker
         $res = ['ok' => true, 'list' => [], 'error' => ''];
         $list = self::cached('containers', static function () use (&$res) {
             $r = Proc::run([Util::dockerBin(), 'ps', '-a', '--format', '{{json .}}'], 20);
-            if ($r['code'] !== 0) { $res['ok'] = false; $res['error'] = trim($r['err']) ?: 'docker ps failed'; return []; }
+            if ($r['code'] !== 0) { $res['ok'] = false; $res['error'] = trim($r['err']) ?: 'docker ps failed'; return null; }
             return self::parsePs($r['out']);
         });
         $res['list'] = $list;
@@ -146,6 +157,8 @@ final class Docker
         if ($action !== 'start') { $cmd[] = '-t'; $cmd[] = (string)$stopTimeout; }
         $cmd[] = $name;
         $r = Proc::run($cmd, $stopTimeout + 60);
+        // Wstrzymanego (Pause) kontenera nie da się uruchomić przez „start” — trzeba go wznowić
+        if ($action === 'start' && $r['code'] !== 0 && str_contains($r['err'], 'paused')) $r = Proc::run([Util::dockerBin(), 'unpause', $name], 60);
         self::invalidate();
         if ($r['timeout']) return ['ok' => false, 'message' => 'Przekroczono limit czasu'];
         return $r['code'] === 0 ? ['ok' => true, 'message' => 'OK'] : ['ok' => false, 'message' => trim($r['err']) ?: "kod wyjścia {$r['code']}"];

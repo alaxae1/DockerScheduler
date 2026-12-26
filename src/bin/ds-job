@@ -1,0 +1,8 @@
+#!/usr/bin/php -q
+<?php
+/** Wykonuje w tle ręczną akcję zleconą z panelu (patrz include/Jobs.php). */
+declare(strict_types=1);
+require_once dirname(__DIR__) . '/include/bootstrap.php';
+
+$id = (string)($argv[1] ?? '');
+if (DS\Util::validId($id)) DS\Jobs::work($id);

@@ -23,7 +23,7 @@ jobs:
       - name: Składnia PHP
         run: |
           set -e
-          for f in $(find src -name '*.php') src/bin/ds-boot src/bin/ds-tick; do php -l "$f"; done
+          for f in $(find src -name '*.php') src/bin/ds-*; do php -l "$f"; done
 
       - name: Składnia skryptów bash
         run: for f in src/event/* build.sh; do bash -n "$f"; done

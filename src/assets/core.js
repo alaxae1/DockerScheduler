@@ -223,6 +223,22 @@
   const DONE = { start: 'Uruchomiono', stop: 'Zatrzymano', restart: 'Zrestartowano' };
   const WANT = { start: ['running'], stop: ['stopped', 'down', 'created'], restart: ['running', 'restarting'] };
 
+  /** Akcja w tle: serwer od razu oddaje numer zadania, a my pytamy o wynik (długie zatrzymywanie grupy nie kończy się błędem 504). */
+  DS.act = async (data) => {
+    const r = await DS.api('act', Object.assign({}, data, { background: true }));
+    if (!r.ok || !r.job) return r;
+    let miss = 0;
+    for (let i = 1; ; i++) {
+      await new Promise((ok) => setTimeout(ok, i < 5 ? 400 : 1500));
+      const j = await DS.api('job', { id: r.job });
+      if (j.ok && j.status === 'done') return j;
+      if (j.ok) miss = 0;
+      else if (j.code || ++miss > 20) return j;          // odpowiedź serwera = koniec; chwilowy brak połączenia = próbuj dalej
+      const typing = shadow.activeElement && /INPUT|SELECT|TEXTAREA/.test(shadow.activeElement.tagName);
+      if (i % 4 === 0 && !DS.modalOpen && !typing) await DS.refresh(true); // pokazuj na bieżąco, co już się zatrzymało
+    }
+  };
+
   DS.runAction = async (targets, action, busyEls, options) => {
     const extra = options || {};
     const keys = targets.map(DS.keyOf);
@@ -230,11 +246,11 @@
     keys.forEach((k) => DS.busy.set(k, action));
     DS.render && DS.render();
     try {
-      let r = await DS.api('act', Object.assign({ targets, op: action }, extra));
+      let r = await DS.act(Object.assign({ targets, op: action }, extra));
       if (r.ok && r.needs_confirm) {
         const ok = await DS.confirm(action === 'stop' ? t('Na pewno zatrzymać?') : t('Na pewno zrestartować?'), r.warnings, DS.ACTION[action].label, true);
         if (!ok) return;
-        r = await DS.api('act', Object.assign({ targets, op: action, confirm: true }, extra));
+        r = await DS.act(Object.assign({ targets, op: action, confirm: true }, extra));
       }
       if (!r.ok) { DS.toast(r.error, 'err'); return; }
       const res = r.results || [];
