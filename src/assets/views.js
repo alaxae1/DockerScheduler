@@ -9,6 +9,7 @@
     if (!DS.data) return;
     const d = DS.data, keep = {};
     DS.root.querySelectorAll('[data-keep]').forEach((e) => (keep[e.dataset.keep] = e.scrollTop)); // przerysowanie nie przewija list na początek
+    const act = DS.shadow.activeElement, typing = act && act.type === 'search' && DS.root.contains(act) ? [act.selectionStart, act.selectionEnd] : null; // ani nie zabiera kursora z wyszukiwarki
     DS.fill(DS.root,
       h('div', { class: 'ds-head' },
         h('div', { class: 'ds-title' }, h('div', { class: 'ds-logo' }, ic('clock', 22)),
@@ -19,6 +20,7 @@
           btn(t('Odśwież'), 'refresh-cw', { onclick: () => DS.refresh().then((ok) => ok && DS.toast(t('Dane odświeżone'))), title: t('Pobierz aktualny stan kontenerów z Dockera') }),
           btn(t('Nowy harmonogram'), 'plus', { cls: 'primary keep', onclick: () => DS.editSchedule(null), title: t('Zaplanuj uruchamianie lub zatrzymywanie — krok po kroku') }))),
       banners(), tabs(), views[S.tab]());
+    const box = typing && DS.root.querySelector('input[type=search]'); if (box) { box.focus({ preventScroll: true }); box.setSelectionRange(...typing); }
     DS.root.querySelectorAll('[data-keep]').forEach((e) => { if (keep[e.dataset.keep]) e.scrollTop = keep[e.dataset.keep]; });
   };
 
